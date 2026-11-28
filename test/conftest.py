@@ -410,7 +410,7 @@ class FakeRadarDB:
                     "status": "new", "is_favorite": 0, "rejected_at": params[0],
                     "rejected_reason": params[1], "rejected_source": "ai",
                 })
-            elif "status, is_favorite" in low and "SELECT term_id, 'todo'" in low:
+            elif "status, is_favorite" in low and len(params) == 1:
                 key = term_key(params[-1])
                 self.statuses.setdefault(key, {}).update({"status": "todo", "is_favorite": 1})
         elif "update radar_term_status set status" in low:
