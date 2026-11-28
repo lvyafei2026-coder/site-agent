@@ -36,6 +36,13 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def _num(value: Any) -> int:
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _ms(value: Any) -> int:
     if not value:
         return 0
@@ -87,11 +94,13 @@ def _project(row: dict[str, Any]) -> dict[str, Any]:
         "hints": hints[:6] if isinstance(hints, list) else [],
         "geos": geos[:16] if isinstance(geos, list) else [],
         "geoCount": int(row.get("geo_count") or row.get("total_geo_count") or 0),
-        "traffic": int(float(traffic or 0)),
+        "traffic": _num(traffic),
         "count": int(row.get("candidate_rounds") or row.get("survival_rounds") or 1),
         "score": int(float(row.get("score") or row.get("signal_score") or 0)),
         "src": str(row.get("source") or "trends"),
-        "status": row.get("status") or CurationStatus.NEW.value,
+        "status": (CurationStatus.SAVED.value if row.get("is_favorite") and row.get("status") in {"new", "watching"}
+                  else CandidateStatus.DOING.value if row.get("status") in {None, "new"}
+                  else row.get("status")),
         "isFavorite": bool(row.get("is_favorite")),
         "tag": row.get("tag") or "",
         "analysisStatus": row.get("analysis_status") or "",
