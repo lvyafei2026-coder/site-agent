@@ -14,7 +14,7 @@ log = logging.getLogger(__name__)
 
 
 def write_result(item: dict[str, Any], text: str, hints: list[str] | None,
-                 verdict: str, reason: str = "", model: str = "") -> dict[str, Any]:
+                 verdict: str, reason: str = "", model: str = "", prompt_version: str = "") -> dict[str, Any]:
     term = str(item.get("term") or "").strip()
     if not term:
         return {"status": "", "stoppedAfterTextFailure": True,
@@ -22,7 +22,7 @@ def write_result(item: dict[str, Any], text: str, hints: list[str] | None,
                 "writes": [], "writeErrors": ["term required"]}
 
     try:
-        result = d1.write_result(term, text, hints, verdict, reason, model)
+        result = d1.write_result(term, text, hints, verdict, reason, model, prompt_version)
     except Exception as exc:
         error = str(exc)[:300]
         log.exception("radar-db 分析结果写入失败 term=%s", term)
