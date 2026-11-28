@@ -320,7 +320,7 @@ class PlanningService:
                 continue
             saved += 1
             landed.append(term)
-        # ★闭环：入选词 + 建议新站词已进待建页台账 → saved 表同步为 wip（开发中），
+        # ★闭环：入选词 + 建议新站词已进待建页台账 → radar_term_status 同步为 wip（开发中），
         #   否则它们还挂在「待开发」池里，下次排产又会选中同一批词。
         term_state_service.after_plan(landed)
         return saved, len(targets)
