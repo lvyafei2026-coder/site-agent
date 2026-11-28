@@ -121,7 +121,7 @@ def test_fetch_one_asks_tool_each_round(fake_radar, monkeypatch):
     # 第二轮：再问一次 tool，取到下一个词（不是从内存游标推进）
     s2 = {**s1, **fetch_one(s1)}
     assert s2["has_more"] is True and s2["current"]["term"] == "t1"
-    assert s2["seen"] == {kvk.term_key("t0"), d1.term_key("t1")}
+    assert s2["seen"] == {d1.term_key("t0"), d1.term_key("t1")}
     # 取尽后 tool 返回 None → has_more=False，条件边收尾
     s3 = {**s2, **fetch_one(s2)}
     s4 = {**s3, **fetch_one(s3)}
