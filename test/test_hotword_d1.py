@@ -60,6 +60,25 @@ def test_todo_queue_reads_term_status_not_kv(monkeypatch):
     assert "ORDER BY s.updated_at ASC" in sql
 
 
+def test_candidate_snapshot_and_meta_exclude_curated_terms(monkeypatch):
+    db = FakeRadarDB()
+    db.add_term("AI Cake")
+    db.add_candidate("AI Cake")
+    monkeypatch.setattr(d1, "radar_database", db)
+
+    before = d1.snapshot(status="doing")
+    assert len(before["items"]) == 1
+    assert before["meta"]["candidateCount"] == 1
+
+    db.set_status("AI Cake", status="todo", is_favorite=1)
+    after = d1.snapshot(status="doing")
+    assert after["items"] == []
+    assert after["meta"]["candidateCount"] == 0
+    meta_sql = next(sql for sql, _ in db.queries if "FROM radar_candidates c" in sql)
+    assert "COALESCE(s.status, 'new') = 'new'" in meta_sql
+    assert "s.rejected_at IS NULL" in meta_sql
+
+
 def test_write_result_persists_prompt_version_and_analysis(monkeypatch):
     db = FakeRadarDB()
     monkeypatch.setattr(d1, "radar_database", db)
