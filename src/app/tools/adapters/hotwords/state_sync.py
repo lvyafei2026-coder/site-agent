@@ -27,7 +27,7 @@ def norm_term(term: Any) -> str:
     return " ".join(str(term or "").replace("-", " ").replace("_", " ").lower().split())
 
 
-def project(rows: list[dict], saved: list[dict]) -> tuple[list[dict], list[dict]]:
+def project(rows: list[dict], favorites: list[dict]) -> tuple[list[dict], list[dict]]:
     targets: dict[str, str] = {}
     for row in rows if isinstance(rows, list) else []:
         key = norm_term(row.get("keyword"))
@@ -37,7 +37,7 @@ def project(rows: list[dict], saved: list[dict]) -> tuple[list[dict], list[dict]
 
     updated_at = int(time.time() * 1000)
     output, changes = [], []
-    for item in saved if isinstance(saved, list) else []:
+    for item in favorites if isinstance(favorites, list) else []:
         key = norm_term(item.get("term") or item.get("key"))
         target = targets.get(key)
         current = str(item.get("status") or "watching")
@@ -54,7 +54,7 @@ def read_ledger() -> list[dict]:
     return database.query(f"{query.sql} LIMIT ?", [_MAX_ROWS])
 
 
-def _saved_rows() -> list[dict]:
+def _favorite_rows() -> list[dict]:
     return radar_database.query("""
         SELECT t.term_id, t.term_key, t.term, s.status
         FROM radar_term_status s
@@ -65,8 +65,8 @@ def _saved_rows() -> list[dict]:
 
 def sync(rows: Optional[list[dict]] = None) -> dict:
     source = read_ledger() if rows is None else rows
-    saved = _saved_rows()
-    projected, changes = project(source, saved)
+    favorites = _favorite_rows()
+    projected, changes = project(source, favorites)
     for change in changes:
         radar_database.execute(
             "UPDATE radar_term_status SET status = ? WHERE term_id = ? AND is_favorite = 1",
