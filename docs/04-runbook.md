@@ -278,19 +278,11 @@ env 改 `MEMORY_BACKEND=sqlite`、`DATABASE_URL=sqlite:////data/agent.sqlite`、
 
 ### 6.1 热词逐词写入（2026-11-19）
 
-- 热词由独立循环图（`nodes/hotword_nodes.py`）**每轮问 tool 要一个词、取到就分析、再问还有没有**，串行推进（原 4 worker 并发已于
-  2026-11-19 改为 StateGraph 条件边回环）。`saved` / `rejected` / `aihints` / `competition` /
-  `interests` 这 5 张**整表**的「读 → 改 → 写 → 校验返回值」统一走
-  `adapters/cloudflare/kv.py:atomic_update()` 的一把进程级 `threading.RLock`，不会互相覆盖。
-  ★只保证单进程：Cloudflare KV 无 CAS 且最终一致，多实例 / console 人工同时写仍可能
-  丢更新，靠下面的 error 标记 + 人工排查兜底。
-- 每次 `put_text` / `put_json` 都检查返回值，失败写进 `items[].error` + `writeErrors`，
-  该词**不算 analyzed**。正文写失败时直接收手，绝不写状态（不制造「有状态、没正文」）。
-- 正文已落库但状态整表没写上的词，`select_pending` 会因「已有正文」永久剔除它——
-  既不重跑、前端也看不到状态。这是 KV 写失败的低概率残留，**没有自动修复**：
-  处理方式是从正文第 7/8 节反推结论后手工补写，或先删掉该词的 `ai:v3:` 键让它重跑。
-  （原 `POST /backfill` 端点因为没有任何调用方，已于 2026-11-20 删除；需要时从 git 历史
-  `git show 9b88289:src/app/services/backfill_service.py` 取回实现改成一次性脚本。）
+- 热词由独立循环图（`nodes/hotword_nodes.py`）每轮从 `radar_candidates` 取一个词，串行分析。
+- 分析正文、摘要、模型与 prompt 版本写入 `radar_term_analyses`；SERP / Trends 证据也写入同一行。
+- 结论、收藏、跟进、不做标记与信号覆盖写入 `radar_term_status`。这些状态按 `term_id` 关联全量词库，不随候选退出而删除。
+- 写入失败会让该词分析标记为 failed，并在后续选择中允许重试；已完成分析和人工整理词不会再次进入待分析队列。
+- Radar D1 是业务数据唯一真源。不回填旧 KV 词库、分析缓存或人工状态。
 
 ## 7. 安全
 
