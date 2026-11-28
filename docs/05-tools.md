@@ -6,21 +6,20 @@
 
 ## 1. 全量工具（25）
 
-`kind` 说明：`read` 只读；`ledger` 写台账 / KV / 本地文件，可重复执行；
+`kind` 说明：`read` 只读；`ledger` 写 D1 台账 / Agent 私有运行标记 KV / 本地文件，可重复执行；
 `write` 不可逆的外部发布。
 
 ### 1.1 hotwords（1）
 
 | name | kind | method | 参数 | 用途 |
 |---|---|---|---|---|
-| `get_hotwords` | read | `hotwords` | `status=doing|todo`、`limit=40` | 读共享 KV 的候选词（radar 抓取写入），返回 `items` + `meta`（`updatedMs` / `geosOk` / `raw`）。**判断有没有新数据要看 meta**。`doing`=未跟进（读 candidates）；`todo`=待开发（读 saved 表过滤，即候选池分析判「做」的产出，word_plan_page 排产用），查不到给空、不回落全量 |
+| `get_hotwords` | read | `hotwords` | `status=doing|todo`、`limit=40` | 从 Radar D1 读取候选池或待开发状态，返回 `items` + `meta`（最新采集轮次与候选数）。`doing`=未人工整理的候选；`todo`=已判定「做」的待开发词，供 `word_plan_page` 排产使用 |
 
-> 候选池分析**不是工具**，走独立入口 `POST /hotwords`。它是编排：读三方共用的共享 KV
-> （radar 候选池 + console 整理的 `saved`/`rejected`/`tags`）→ 补 SERP 竞争度与
-> 30 天趋势（读缓存，缺失现抓并写回）→ LLM 出 8 小节站点方案 → 直写 KV
-> （`ai:v3:` 正文 / `aihints` / `rejected` / `saved`）。实现见
-> `graph/hotword_graph.py`（图 + 运行入口）→ `nodes/hotword_nodes.py`
-> → `services/hotword_service.py`。**只依赖存储介质，不调 console / radar 的 API**。
+> 候选池分析**不是工具**，走独立入口 `POST /hotwords`。它是编排：从 Radar D1 读取候选词和人工判例，
+> 补 SERP 竞争度与 Trends 证据 → LLM 生成站点方案 → 将分析正文、模型和 prompt 版本写入
+> `radar_term_analyses`，将结论与信号覆盖写入 `radar_term_status`。
+> 实现见 `graph/hotword_graph.py` → `nodes/hotword_nodes.py` → `adapters/hotwords/d1.py`。
+> **热词业务数据统一读写 D1，不调用 Console / Radar App API。**
 
 ### 1.2 measurement（2）
 
