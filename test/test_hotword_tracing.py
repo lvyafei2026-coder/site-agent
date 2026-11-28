@@ -365,7 +365,7 @@ def test_d1_write_failure_is_visible_on_tool_span(fake_radar, monkeypatch, trace
     _seed(fake_radar, monkeypatch, count=1)
     original_execute = fake_radar.execute
     def fail_analysis(sql, params=None):
-        if "INSERT INTO radar_term_analyses" in sql:
+        if "INSERT INTO radar_term_analyses" in sql and "result_json" in sql:
             raise RuntimeError("D1 write failed")
         return original_execute(sql, params)
     monkeypatch.setattr(fake_radar, "execute", fail_analysis)
