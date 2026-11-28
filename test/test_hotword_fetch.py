@@ -44,6 +44,37 @@ def fetch_interest(term, *, session, **kw):
     return st.fetch_interest(term, **kw)
 
 
+DDG_HTML = """
+<html><body>
+<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.example.com%2Ftool&amp;rut=123">Example <b>Tool</b> Page</a>
+<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.other.org%2Fpage">Other Page</a>
+<a class="result-link" href="https://plain.example.net/x">Plain</a>
+</body></html>
+"""
+
+
+
+class _DownSession:
+    """模拟 Render 出口连不上 DDG / Trends：一律 ConnectTimeout。"""
+
+    def get(self, *a, **k):
+        import requests
+        raise requests.exceptions.ConnectTimeout("Connection to duckduckgo.com timed out")
+
+
+class _ChallengeSession:
+    """能连上，但每次都回 202 挑战页。"""
+
+    class _R:
+        status_code = 202
+        text = "<html><head><title>DuckDuckGo</title></head><body></body></html>"
+        ok = True
+
+    def get(self, *a, **k):
+        return self._R()
+
+
+
 def test_parse_ddg_basic():
     items = ss.parse_ddg(DDG_HTML, 10)
     assert len(items) == 3
