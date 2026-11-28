@@ -51,7 +51,7 @@ _SITE_OK = {"target_site": "invoices"}
 
 
 def _stub_extract(monkeypatch, extracted):
-    monkeypatch.setattr(extraction_service, "extract",
+    monkeypatch.setattr(extraction_service.extraction_service, "extract",
                         lambda text, intent, versions=None: dict(extracted))
 
 
