@@ -114,7 +114,7 @@ class RouteTag(StrEnum):
     ERROR = "error"          # 终态失败 → error 节点
     VALIDATE = "validate"    # processing 无硬失败 → 进 validation
     LOOP = "loop"            # 热词还有词且未达上限 → 回 fetch_one
-    SUMMARIZE = "summarize"  # 热词取尽 / 达上限 / KV 失败 → build_summary
+    SUMMARIZE = "summarize"  # 热词取尽 / 达上限 / D1 失败 → build_summary
     ANALYZE = "analyze"      # 取到词了 → 进逐词子图
     NEXT = "next"            # 逐词子图：LLM 出了结论 → 继续走后置动作
     STOP = "stop"            # 建页子图：前置阶段失败 / dry-run → 直接收尾，不再往后走
@@ -125,11 +125,11 @@ class PageBuildStep(StrEnum):
     """建页子图的固定步骤（graph/page_graph.py），与 HotwordStep 同一口径：
 
     图连线（page_graph.py）、工具路由表（tool_service.PAGE_STEP_TOOLS）共用。
-    pick / classify / build / write 是纯业务（KV 读 + LLM 归类 + 解析方案正文 + 写作正文），
+    pick / classify / build / write 是纯业务（D1 读分析正文 + LLM 归类 + 解析方案正文 + 写作正文），
     不经 registry；render / push / verify 才是工具步骤。
     """
 
-    PICK = "pick"        # 从 todo 池取一条词（连带 ai:v3 分析正文）
+    PICK = "pick"        # 从 D1 todo 状态池取词（连带 radar_term_analyses 分析正文）
     CLASSIFY = "classify"  # LLM 归类到已有子站（extraction 的 target_site + 规则兜底）
     BUILD = "build"      # 解析方案正文成页面结构（slug/title/sections/faq）
     WRITE = "write"      # 让 LLM 按访客口吻重写正文，并拦下仍是分析稿的内容
@@ -153,7 +153,7 @@ class HotwordStep(StrEnum):
     EXAMPLES = "examples"          # 读人工判例：每轮一次，不进可选名单
     SERP = "serp"                  # 可选证据步骤：补 SERP 竞争度
     TREND = "trend"                # 可选证据步骤：补 30 天搜索趋势
-    WRITE_RESULT = "write_result"  # 可选后置动作：AI 结论回写 KV
+    WRITE_RESULT = "write_result"  # 可选后置动作：AI 结论回写 Radar D1
 
 
 class TraceName(StrEnum):
@@ -169,7 +169,7 @@ class ToolKind(StrEnum):
     """工具副作用分级。写在 RuntimeTool.kind，决定编排时的信任级别。"""
 
     READ = "read"      # 只读，无副作用（缺省）
-    LEDGER = "ledger"  # 写台账 / KV / 本地文件，可重复执行（幂等）
+    LEDGER = "ledger"  # 写 D1 台账 / Agent 私有运行标记 KV / 本地文件，可重复执行（幂等）
     WRITE = "write"    # 不可逆的外部动作（git push / 空提交重推构建 / 发 DEV 文章 / 发通知）
 
 
@@ -189,16 +189,13 @@ class MemoryBackend(StrEnum):
 
 
 # ---------------------------------------------------------------------------
-# 二、候选词 / 热词整理（与 console / radar 共享 KV 口径）
+# 二、候选词 / 热词整理（与 Console / Radar 共用 radar-db D1）
 # ---------------------------------------------------------------------------
 class CandidateStatus(StrEnum):
-    """候选池（KV candidates）过滤状态：get_hotwords 的 status 参数。
+    """Radar D1 候选池的过滤状态：get_hotwords 的 status 参数。
 
-    ★与 CurationStatus 的关系：两者是**同一个「词的跟进进展」在两个存储阶段的投影**，
-    不是重复定义——candidates 表由 radar 每轮重建（原始候选快照，还没进整理流程，
-    只有 doing / live 两种过滤态有意义），saved 表才是完整生命周期（CurationStatus）。
-    不要合并成一个宽枚举：合了之后 candidates 过滤会出现永远匹配不到的
-    saved/todo/wip/parked，saved 表也会出现无意义的 doing。
+    candidates 表记录候选进入与退出；radar_term_status 独立记录人工整理状态。
+    doing / live 是候选接口的投影过滤值，不写入人工状态列。
     """
 
     DOING = "doing"  # 未跟进 / 待处理；老条目无 status 字段时按 doing 处理，不能丢
@@ -206,10 +203,10 @@ class CandidateStatus(StrEnum):
 
 
 class CurationStatus(StrEnum):
-    """radar_term_status 的跟进状态，人工按钮循环切换。与 Console 的 radar_term_status 状态口径一致。
+    """radar_term_status 的人工跟进状态，与 Console 共用同一组 D1 字段。
 
-    ★与 CandidateStatus 的关系：saved 表接管 candidates 池里判定「可以做」的词之后
-    的完整生命周期（见 CandidateStatus docstring 的投影说明）。
+    SAVED 仅是 Agent 输出中的展示投影（is_favorite=1 且状态仍为 new/watching），
+    不会写入 D1 status 列；其余成员对应 D1 中实际存储的状态。
     """
 
     SAVED = "saved"    # 先收藏
@@ -240,7 +237,7 @@ class HintName(StrEnum):
 class Verdict(StrEnum):
     """热词 AI 结论。空串代表「解析不出结论」（不是枚举成员，保持原语义）。"""
 
-    DO = "做"          # 判定可做 → 写 saved(status=todo)
+    DO = "做"          # 判定可做 → 写 radar_term_status(status=todo, is_favorite=1)
     WATCH = "观望"     # 暂不写状态，只留正文与信号标签
     SKIP = "不做"      # 写 rejected(source=ai)
     UNDECIDED = "未定"  # 统计展示占位：正文里解析不出结论时计入此类
