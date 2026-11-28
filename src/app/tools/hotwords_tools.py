@@ -53,8 +53,8 @@ class HotwordsOps:
     def fetch_trend(self, term):
         return fetch.trend(term)
 
-    def write_hotword_result(self, item, text, verdict, reason="", hints=None, model=""):
-        return writeback.write_result(item, text, hints, verdict, reason, model)
+    def write_hotword_result(self, item, text, verdict, reason="", hints=None, model="", prompt_version=""):
+        return writeback.write_result(item, text, hints, verdict, reason, model, prompt_version)
 
     def sync_term_status(self):
         return state_sync.sync()
@@ -139,6 +139,7 @@ class WriteHotwordResultTool(RuntimeTool):
         reason: str = Field("", description="判定理由（不做时写进 radar_term_status）")
         hints: Optional[list[str]] = Field(None, description="信号标签；None = 正文里解析不出，不覆盖原标签")
         model: str = Field("", description="本次分析使用的模型")
+        prompt_version: str = Field("", description="本次分析使用的提示词版本")
 
 
 class SyncTermStatusTool(RuntimeTool):
