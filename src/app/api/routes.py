@@ -96,7 +96,7 @@ def hotwords(request: HotwordsRequest) -> dict:
 
 @api.get("/hotwords/status")
 def hotwords_status() -> dict:
-    """最近一轮热词分析的进度；进程重启后回到 idle（结果仍在 KV 的 AI 缓存里）。"""
+    """最近一轮热词分析的进度；进程重启后回到 idle（分析结果保存在 radar-db）。"""
     return hotword_progress.snapshot()
 
 
@@ -109,7 +109,7 @@ class AnalyzeRequest(BaseModel):
 def analyze(request: AnalyzeRequest) -> dict:
     """按词名重新分析一条热词：请求字段与 run_term_analysis 一一对应。
 
-    回写口径与批量分析一致：做 → saved/todo、不做 → rejected、观望只留正文。
+    回写口径与批量分析一致：做 → radar_term_status.todo、不做 → rejected_at、观望只留分析正文。
     只接受词名与提示词版本，步骤名单固定为默认计划（serp + trend + write_result），
     不传递任意步骤/工具名。
     """
