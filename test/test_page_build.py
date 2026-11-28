@@ -158,7 +158,7 @@ def test_classify_site_rule_matches_semantic_aliases(monkeypatch):
 # ---- 取词（pick_word）----
 
 def test_pick_word_explicit_and_auto(fake, fake_radar, monkeypatch):
-    """显式给词只查该词；自动取按 saved 表顺序找第一条带正文的 todo 词。"""
+    """显式给词只查该词；自动取按待开发状态更新时间找第一条带正文的词。"""
     _stub_extract(monkeypatch, _SITE_OK)
     _seed_todo(fake_radar, "free invoice generator")
     assert page_build_service.pick_word("free invoice generator")["text"].startswith("Free")
@@ -167,7 +167,8 @@ def test_pick_word_explicit_and_auto(fake, fake_radar, monkeypatch):
     assert page_build_service.pick_word("cold brew ratio") is None   # 无正文不建页
     assert page_build_service.pick_word()["term"] == "free invoice generator"
 
-    fake_radar.put_text("ai:v3:live page speed", "x" * 40)
+    fake_radar.add_term("live page speed")
+    fake_radar.set_analysis("live page speed", result_json="x" * 40)
     assert page_build_service.todo_pool_size() == 2
 
 
@@ -181,7 +182,8 @@ def test_pick_word_skips_bodyless_todo(fake, fake_radar):
 def test_pick_word_prefers_planned_rows(fake, fake_radar, monkeypatch):
     """排产入选的 planned 行优先：连目标站点一起带出来，不被池顺序和重判抢走。"""
     _seed_todo(fake_radar, "pool order word")
-    fake_radar.put_text("ai:v3:planned word", "Planned body paragraph. " * 6)
+    fake_radar.add_term("planned word")
+    fake_radar.set_analysis("planned word", result_json="Planned body paragraph. " * 6)
     monkeypatch.setattr(page_build_service, "_planned_rows", lambda limit=5: [
         {"site": "invoices", "keyword": "planned word", "slug": "planned-word"},
     ])
