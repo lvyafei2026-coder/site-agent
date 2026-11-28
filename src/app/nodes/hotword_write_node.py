@@ -27,7 +27,8 @@ def write_result(state: HotwordLoopState) -> dict[str, Any]:
                                         text=str(ai.get("text") or ""),
                                         verdict=str(ai.get("verdict") or ""),
                                         reason=str(ai.get("reason") or ""),
-                                        hints=ai.get("hints") or [])
+                                        hints=ai.get("hints"),
+                                        model=str(word.get("model") or ""))
     if not res["ok"]:
         msg = f"结论回写失败：{res['error']}"
         word["error"] = "；".join(x for x in (word["error"], msg) if x)
