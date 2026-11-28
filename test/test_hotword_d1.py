@@ -64,6 +64,10 @@ def test_candidate_snapshot_and_meta_exclude_curated_terms(monkeypatch):
     db = FakeRadarDB()
     db.add_term("AI Cake")
     db.add_candidate("AI Cake")
+    db.runs = [{"run_id": "run-1", "status": "completed",
+                "started_at": "2026-11-28T00:00:00.000Z",
+                "finished_at": "2026-11-28T00:01:00.000Z",
+                "geo_count": 1, "term_count": 1, "metadata_json": "{}"}]
     monkeypatch.setattr(d1, "radar_database", db)
 
     before = d1.snapshot(status="doing")
