@@ -431,6 +431,17 @@ class FakeRadarDB:
 
 
 @pytest.fixture
+def fake_radar(monkeypatch):
+    """共享 radar-db 的内存替身，热词、分析和人工状态统一通过它读写。"""
+    from src.app.tools.adapters.hotwords import d1, state_sync
+
+    fake = FakeRadarDB()
+    monkeypatch.setattr(d1, "radar_database", fake)
+    monkeypatch.setattr(state_sync, "radar_database", fake)
+    return fake
+
+
+@pytest.fixture
 def fake_kv(monkeypatch):
     """内存 KV 替身：生产函数一律自己取 get_kv()，测试只替换取数点。
 
