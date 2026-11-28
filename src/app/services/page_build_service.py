@@ -140,15 +140,9 @@ def classify_site(term: str, text: str = "") -> dict[str, Any]:
 
 
 def _planned_rows(limit: int = 5) -> list[dict[str, Any]]:
-    """排产入选待建的行，按写入顺序（= 排产给的优先级）返回。
-
-    D1 不可达时返回空列表：建页线回退到待开发池顺序，不因为台账读不到就停摆。
-    """
+    """排产入选待建的行，按写入顺序（= 排产给的优先级）返回。D1 错误直接上抛。"""
     query = PAGE_QUERIES[PageQueryMode.PLANNED.value]
-    try:
-        return database.query(f"{query.sql} LIMIT ?", [limit])
-    except Exception:  # noqa: BLE001 - 台账不可读按无计划处理
-        return []
+    return database.query(f"{query.sql} LIMIT ?", [limit]) or []
 
 
 def pick_word(term: Optional[str] = None) -> Optional[dict[str, Any]]:
