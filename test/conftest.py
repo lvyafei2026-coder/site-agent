@@ -188,60 +188,6 @@ class FakeRuntime(PromotionOps):
         return {"sent": True}
 
 
-class FakeKV:
-    """内存版 KV，接口与 kv.CloudflareKV 对齐：测试不碰 Cloudflare。
-
-    支持 get_text/get_json/put_text/put_json/list_keys/configured；TTL 在内存实现里
-    被忽略（纯逻辑测试不关心过期）。writes 记录写入次数，便于断言「是否真的回写了 KV」。
-    fail_keys 里的键会模拟 Cloudflare 401/5xx：put_* 返回 False 且不落库，用来验证
-    「写失败 → 该词记 error、不算 analyzed」。
-    """
-
-    def __init__(self) -> None:
-        self.store: dict[str, str] = {}
-        self.writes = 0
-        self.fail_keys: set[str] = set()
-
-    @property
-    def configured(self) -> bool:
-        return True
-
-    def get_text(self, key: str, default=None):
-        return self.store.get(key, default)
-
-    def get_json(self, key: str, default=None):
-        text = self.store.get(key)
-        if text is None:
-            return default
-        try:
-            return json.loads(text)
-        except (ValueError, TypeError):
-            return default
-
-    def put_text(self, key: str, text: str, ttl=None) -> bool:
-        if key in self.fail_keys:
-            return False
-        self.store[key] = str(text)
-        self.writes += 1
-        return True
-
-    def put_json(self, key: str, obj, ttl=None) -> bool:
-        if key in self.fail_keys:
-            return False
-        self.store[key] = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-        self.writes += 1
-        return True
-
-    def list_keys(self, prefix: str) -> list[str]:
-        return [k for k in self.store if k.startswith(prefix)]
-
-    def delete(self, key: str) -> bool:
-        if key in self.fail_keys:
-            return False
-        self.store.pop(key, None)
-        return True
-
-
 class FakeRadarDB:
     """内存版 radar-db，覆盖热词、分析与人工状态所需的 D1 查询。"""
 
@@ -483,11 +429,6 @@ def fake_radar(monkeypatch):
     monkeypatch.setattr(state_sync, "radar_database", fake)
     return fake
 
-
-@pytest.fixture
-def fake_kv():
-    """Agent 私有 agent: 状态标记测试替身；不模拟热词业务存储。"""
-    return FakeKV()
 
 @pytest.fixture
 def fake():
