@@ -62,6 +62,8 @@ def _meta() -> dict[str, Any]:
         return {}
     row = rows[0]
     meta = _json(row.get("metadata_json"), {})
+    terms = radar_database.query("SELECT COUNT(*) AS n FROM radar_terms")
+    candidates = radar_database.query("SELECT COUNT(*) AS n FROM radar_candidates WHERE is_active = 1")
     return {
         **meta,
         "runId": row.get("run_id"),
@@ -69,7 +71,8 @@ def _meta() -> dict[str, Any]:
         "updated": row.get("finished_at") or row.get("started_at") or "",
         "updatedMs": _ms(row.get("finished_at") or row.get("started_at")),
         "geosOk": int(row.get("geo_count") or 0),
-        "termsCount": int(row.get("term_count") or 0),
+        "termsCount": int(terms[0].get("n") or 0) if terms else 0,
+        "candCount": int(candidates[0].get("n") or 0) if candidates else 0,
         "error": row.get("error_message") or "",
     }
 
