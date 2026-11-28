@@ -303,6 +303,10 @@ class FakeRadarDB:
         if "SELECT a.result_json" in sql:
             row = self.analyses.get(term_key(params[0]))
             return [{"result_json": row.get("result_json")} ] if row and row.get("result_json") else []
+        if "SELECT serp_json, trend_json" in sql:
+            row = self.analyses.get(term_key(params[0]), {})
+            return [{"serp_json": row.get("serp_json"), "trend_json": row.get("trend_json")}]
+
         if "FROM radar_term_status s" in sql and "JOIN radar_terms t" in sql and "s.is_favorite = 1" in sql:
             rows = []
             for key, status in self.statuses.items():
@@ -391,6 +395,9 @@ class FakeRadarDB:
                     if status.get("status") != (params[0] if params else None) or not status.get("is_favorite"):
                         continue
                 rows.append(row)
+            if "NOT IN (" in sql:
+                seen = {term_key(value) for value in params[:-1]}
+                rows = [row for row in rows if row.get("term_key") not in seen]
             rows.sort(key=lambda row: (row.get("score") or 0, row.get("candidate_seen_at") or ""), reverse=True)
             if "LIMIT ?" in sql:
                 limit = int(params[-1])
@@ -426,6 +433,24 @@ class FakeRadarDB:
             key = term_key(params[-1])
             if key in self.analyses:
                 self.analyses[key].update({"status": "failed", "error_message": params[0]})
+        elif "insert into radar_term_analyses" in low and ("serp_json" in low or "trend_json" in low):
+            key = term_key(params[-1])
+            if key in self.terms:
+                row = self.analyses.setdefault(key, {})
+                column = "serp_json" if "serp_json" in low else "trend_json"
+                try:
+                    row[column] = json.loads(params[0])
+                except (ValueError, TypeError):
+                    row[column] = params[0]
+        elif "update radar_term_analyses" in low and ("serp_json" in low or "trend_json" in low):
+            key = term_key(params[-1])
+            if key in self.terms:
+                row = self.analyses.setdefault(key, {})
+                column = "serp_json" if "serp_json" in low else "trend_json"
+                try:
+                    row[column] = json.loads(params[0])
+                except (ValueError, TypeError):
+                    row[column] = params[0]
         elif "insert into radar_term_status" in low:
             if "hints_override_json" in low:
                 key = term_key(params[-1])
