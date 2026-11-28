@@ -44,7 +44,7 @@ def project(rows: list[dict], saved: list[dict]) -> tuple[list[dict], list[dict]
         if target and current != "parked" and _RANK[target] > _RANK.get(current, -1):
             item = {**item, "status": target, "updatedAt": updated_at}
             changes.append({"term": item.get("term") or "", "key": key,
-                            "from": current, "to": target})
+                            "term_id": item.get("term_id"), "from": current, "to": target})
         output.append(item)
     return output, changes
 
@@ -67,14 +67,11 @@ def sync(rows: Optional[list[dict]] = None) -> dict:
     source = read_ledger() if rows is None else rows
     saved = _saved_rows()
     projected, changes = project(source, saved)
-    for item in projected:
-        if item.get("status") in {"wip", "live"}:
-            radar_database.execute("""
-                UPDATE radar_term_status
-                SET status = ?
-                WHERE term_id = ? AND is_favorite = 1
-                  AND status <> 'parked'
-            """, [item["status"], item["term_id"]])
+    for change in changes:
+        radar_database.execute(
+            "UPDATE radar_term_status SET status = ? WHERE term_id = ? AND is_favorite = 1",
+            [change["to"], change["term_id"]],
+        )
     return {"ok": True, "updated": len(changes), "changes": changes}
 
 
@@ -103,4 +100,3 @@ def mark(terms: list[str], status: str) -> dict:
     return {"ok": True, "updated": len(changes), "changes": changes}
 
 
-_PAGE_STATUS_OF = {"wip": PageStatus.PLANNED.value, "live": PageStatus.DEPLOYED.value}
