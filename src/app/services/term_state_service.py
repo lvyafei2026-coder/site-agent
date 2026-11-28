@@ -9,9 +9,9 @@
 
     after_plan(terms)   排产落 planned 后 → 这些词置 wip（开发中）
     after_push(term)    建页推送落 deployed 后 → 该词置 live（已上线）
-    reconcile()         手动全量对账：把历史台账状态补写回 saved 表
+    reconcile()         手动全量对账：把历史台账状态补写回 radar_term_status
 
-同步失败一律只记日志：台账和 saved 表由 KV 最终一致串起来，偶尔一次写失败
+同步失败一律只记日志：台账和 saved 表由 Radar D1 状态表记录，偶尔一次写失败
 下次排产/建页或对账会补上，不该让已经成功的排产/建页反过来报错。
 """
 
