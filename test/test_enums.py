@@ -64,7 +64,7 @@ def test_every_member_has_docstring_note():
               "analyze_hotwords", "general"}),
     (HotwordStep, {"fetch", "resolve", "examples", "serp", "trend", "write_result"}),
     (CandidateStatus, {"doing", "live"}),
-    (CurationStatus, {"saved", "todo", "wip", "live", "parked"}),
+    (CurationStatus, {"new", "watching", "saved", "todo", "wip", "live", "parked", "done", "ignored"}),
     (Verdict, {"做", "观望", "不做", "未定"}),
     (WorkflowStatus, {"success", "failed"}),
     (ToolKind, {"read", "ledger", "write"}),
