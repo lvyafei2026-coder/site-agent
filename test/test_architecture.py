@@ -166,7 +166,7 @@ def test_base_is_a_pure_leaf():
 
 
 def test_utils_do_not_depend_on_business_layers():
-    """utils 只放与业务无关的横切件：logger / llm_io / kv_shape / source_errors。
+    """utils 只放与业务无关的横切件：logger / llm_io / source_errors。
 
     utils 一旦 import tools、services、adapters 或编排层，它就成了「藏业务」的地方：
     域守卫（test_tools_import_only_own_adapters、test_adapters_are_leaves）会被绕开，
@@ -257,7 +257,7 @@ def test_no_deferred_internal_imports():
 def test_business_functions_have_no_test_injection_params():
     """生产函数不得为测试留注入口：这些参数名 + 默认值 None 已从签名里清掉。
 
-    需要换实现时由测试侧 monkeypatch 取数点（get_kv / requests.Session / store._fetcher），
+    需要换实现时由测试侧 monkeypatch 取数点（D1 adapter / requests.Session / store._fetcher），
     不许再给业务函数加「平时永远不传」的可选参数。
     """
     banned = {"kv", "session", "transport", "fetcher", "now", "backend", "database_url"}
