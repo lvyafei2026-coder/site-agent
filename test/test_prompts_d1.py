@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import pytest
+import time
 
 from src.app.prompts.d1_source import D1PromptStore
 from src.app.prompts.registry import PromptRegistry
@@ -90,7 +91,7 @@ def test_stale_on_error_then_empty(monkeypatch):
     monkeypatch.setattr(D1PromptStore, "configured", staticmethod(lambda: True))
     assert store.load("hotwords", "v2") == "D1 系统提示词 v2"
     # 让缓存过期
-    store._cache = (0.0, store._cache[1], store._cache[2])
+    store._cache = (time.monotonic() - store._ttl - 1, store._cache[1], store._cache[2])
     assert store.load("hotwords", "v2") == "D1 系统提示词 v2", "失败时应退回旧快照"
     assert calls["n"] == 2
 
