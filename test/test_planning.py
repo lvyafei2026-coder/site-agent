@@ -233,7 +233,7 @@ def test_term_intent_reads_analysis_from_d1(monkeypatch):
     seen = []
     def read(term):
         seen.append(term)
-        return "1) 词义与意图：医保资格查询\\n2) 结论：做"
+        return "1) 词义与意图：医保资格查询\n2) 结论：做"
     monkeypatch.setattr(planning_mod.d1, "analysis_text", read)
     assert term_intent(" Medicare ") == "医保资格查询"
     assert seen == [" Medicare "]
