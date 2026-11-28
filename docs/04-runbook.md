@@ -82,7 +82,8 @@ API 的 `LLM_MODEL` 要写 **`openai/gpt-4o-mini`**（vendor/model）——以�
 | `FLEET_DOMAIN` | `toolara.dev` | 站群主域；子站 host、radar 地址、邮箱全由它派生 |
 | `GH_ORG` | `lvyafei2026-coder` | GitHub 用户名（token 属于哪个账号就填哪个） |
 | `D1_DATABASE_ID` | `07a8858a-b269-4680-9059-b336ccf6fc4b` | Agent 台账库（`agent_*` 表） |
-| `RADAR_DB_ID` | `3ee65aec-e671-41ce-9d09-249cf5a59a1a` | Radar / Console / Agent 共用的 `radar-db`，保存词库、候选、人工状态、分析正文与 SERP / Trends 结果 |\n| `KV_NAMESPACE_ID` | `3cb9c51a017748319ae9924b08ded64c` | Agent 运行标记 KV，仅供 `agent:` 前缀下的短期状态 |
+| `RADAR_DB_ID` | `3ee65aec-e671-41ce-9d09-249cf5a59a1a` | Radar / Console / Agent 共用的 `radar-db`，保存词库、候选、人工状态、分析正文与 SERP / Trends 结果 |
+| `KV_NAMESPACE_ID` | `3cb9c51a017748319ae9924b08ded64c` | Agent 运行标记 KV，仅供 `agent:` 前缀下的短期状态 |
 | `ADMIN_EMAIL` / `CONTACT_EMAIL` | `hello@toolara.dev` | 域名邮箱；`CONTACT_EMAIL` 缺省也是 `hello@<FLEET_DOMAIN>` |
 
 找值位置：
