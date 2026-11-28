@@ -31,18 +31,22 @@ def test_project_planned_to_wip_and_deployed_to_live():
 
 
 def test_project_never_downgrades_or_unparks():
-    saved = [
+    curated = [
         {"term": "a term", "status": "live"},
         {"term": "b term", "status": "wip"},
         {"term": "c term", "status": "parked"},
+        {"term": "d term", "status": "done"},
+        {"term": "e term", "status": "ignored"},
     ]
     rows = [
         {"keyword": "a term", "status": "planned"},
         {"keyword": "b term", "status": "todo"},
         {"keyword": "c term", "status": "deployed"},
+        {"keyword": "d term", "status": "deployed"},
+        {"keyword": "e term", "status": "deployed"},
     ]
-    out, changes = ss.project(rows, saved)
-    assert [x["status"] for x in out] == ["live", "wip", "parked"]
+    out, changes = ss.project(rows, curated)
+    assert [x["status"] for x in out] == ["live", "wip", "parked", "done", "ignored"]
     assert changes == []
 
 
