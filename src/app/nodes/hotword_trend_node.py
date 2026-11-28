@@ -5,7 +5,7 @@
 """趋势证据节点：抓 Google Trends  interest 曲线并落库，**不进提示词**。
 
 与 SERP 节点同构（名单里有 trend 才会被连进子图），差别只在结论用途：
-趋势摘要写进 interests 表给词库页与后续判据用，AI 这一轮不看它，
+趋势数据写入 radar_term_analyses.trend_json，供 Console 展示，AI 这一轮不看它，
 所以这里既不写 body 也不产硬证据。
 """
 
