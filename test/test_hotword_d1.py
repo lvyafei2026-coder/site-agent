@@ -37,12 +37,12 @@ def test_candidate_snapshot_and_meta_exclude_curated_terms(fake_radar):
     }]
     before = d1.snapshot(status="doing")
     assert len(before["items"]) == 1
-    assert before["meta"]["candidateCount"] == 1
+    assert before["meta"]["candCount"] == 1
 
     fake_radar.set_status("AI Cake", status="todo", is_favorite=1)
     after = d1.snapshot(status="doing")
     assert after["items"] == []
-    assert after["meta"]["candidateCount"] == 0
+    assert after["meta"]["candCount"] == 0
     meta_sql = next(sql for sql, _ in fake_radar.queries if "FROM radar_candidates c" in sql)
     assert "COALESCE(s.status, 'new') = 'new'" in meta_sql
     assert "s.rejected_at IS NULL" in meta_sql
