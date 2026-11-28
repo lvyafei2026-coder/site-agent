@@ -31,7 +31,11 @@ def pick_examples(rejected: list, limit: int = EXAMPLE_LIMIT) -> list[dict[str, 
     seen: set[str] = set()
     out: list[dict[str, str]] = []
     rows = sorted(
-        (row for row in rejected if isinstance(row, dict)),
+        (
+            row for row in (rejected or [])
+            if isinstance(row, dict)
+            and row.get("rejected_source", row.get("source", "manual")) == "manual"
+        ),
         key=lambda row: row.get("rejected_at") or row.get("at") or "",
         reverse=True,
     )
