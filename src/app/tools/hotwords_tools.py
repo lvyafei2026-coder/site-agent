@@ -80,11 +80,11 @@ class NextCandidateTool(RuntimeTool):
 
     class Input(BaseModel):
         seen: list[str] = Field(default_factory=list,
-                                description="本轮已取过的词 key，防 本轮 seen 集合防止重复取词")
+                                description="本轮已取过的词 key，避免同一轮重复取词")
 
 
 class ResolveTermTool(RuntimeTool):
-    """按词名回取一条候选形状的词条（候选池 / 收藏 / 不做三表按序查找）。「重新分析」点名网页上已有的词，不做取词时的「已收藏 / 已分析」剔除；找不到返回 null。"""
+    """按词名从 radar_terms 回取词条，不受候选池和跟进状态限制。「重新分析」点名网页上已有的词，不做取词时的「已收藏 / 已分析」剔除；找不到返回 null。"""
 
     tool_name = "resolve_term"
     method = "resolve_term"
@@ -143,7 +143,7 @@ class WriteHotwordResultTool(RuntimeTool):
 
 
 class SyncTermStatusTool(RuntimeTool):
-    """全量对账：按 agent_pages 台账把 saved 表的跟进状态补正（planned→wip / 已建页→live）。
+    """全量对账：按 agent_pages 台账把 radar_term_status 的跟进状态补正（planned→wip / 已建页→live）。
 
     只升级不降级、不动未收藏词、不动人工 parked。幂等，可重复执行——修的是历史遗留
     （早期排产/建页没回写状态），正常流转由排产和建页节点即时触发，不必手动点。
