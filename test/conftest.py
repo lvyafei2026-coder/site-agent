@@ -403,15 +403,15 @@ class FakeRadarDB:
             if "hints_override_json" in low:
                 key = term_key(params[-1])
                 self.statuses.setdefault(key, {}).update({"hints_override_json": params[0]})
-            elif "status, is_favorite" in low and "todo" in low:
-                key = term_key(params[-1])
-                self.statuses.setdefault(key, {}).update({"status": "todo", "is_favorite": 1})
             elif "rejected_at" in low:
                 key = term_key(params[-1])
                 self.statuses.setdefault(key, {}).update({
                     "status": "new", "is_favorite": 0, "rejected_at": params[0],
                     "rejected_reason": params[1], "rejected_source": "ai",
                 })
+            elif "status, is_favorite" in low and "SELECT term_id, 'todo'" in low:
+                key = term_key(params[-1])
+                self.statuses.setdefault(key, {}).update({"status": "todo", "is_favorite": 1})
         elif "update radar_term_status set status" in low:
             term_id = params[-1]
             for key, term in self.terms.items():
