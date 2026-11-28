@@ -8,17 +8,26 @@ from __future__ import annotations
 import time
 from typing import Any, Optional
 
-from src.app.enums import PageQueryMode, PageStatus
+from src.app.enums import CurationStatus, PageQueryMode, PageStatus
 from src.app.tools.adapters.cloudflare import database, radar_database
 from src.app.tools.adapters.cloudflare.sql import PAGE_QUERIES
 
-_RANK = {"watching": 0, "todo": 1, "wip": 2, "live": 3}
+_RANK = {
+    CurationStatus.NEW.value: -1,
+    CurationStatus.WATCHING.value: 0,
+    CurationStatus.TODO.value: 1,
+    CurationStatus.WIP.value: 2,
+    CurationStatus.LIVE.value: 3,
+    CurationStatus.PARKED.value: 4,
+    CurationStatus.DONE.value: 4,
+    CurationStatus.IGNORED.value: 4,
+}
 _TARGET = {
-    PageStatus.PLANNED.value: "wip",
-    PageStatus.GENERATED.value: "live",
-    PageStatus.DEPLOYED.value: "live",
-    PageStatus.INDEXED.value: "live",
-    PageStatus.VERIFIED.value: "live",
+    PageStatus.PLANNED.value: CurationStatus.WIP.value,
+    PageStatus.GENERATED.value: CurationStatus.LIVE.value,
+    PageStatus.DEPLOYED.value: CurationStatus.LIVE.value,
+    PageStatus.INDEXED.value: CurationStatus.LIVE.value,
+    PageStatus.VERIFIED.value: CurationStatus.LIVE.value,
 }
 _MAX_ROWS = 1000
 
@@ -40,8 +49,8 @@ def project(rows: list[dict], favorites: list[dict]) -> tuple[list[dict], list[d
     for item in favorites if isinstance(favorites, list) else []:
         key = norm_term(item.get("term") or item.get("key"))
         target = targets.get(key)
-        current = str(item.get("status") or "watching")
-        if target and current != "parked" and _RANK[target] > _RANK.get(current, -1):
+        current = str(item.get("status") or CurationStatus.WATCHING.value)
+        if target and current not in {CurationStatus.PARKED.value, CurationStatus.DONE.value, CurationStatus.IGNORED.value} and _RANK[target] > _RANK.get(current, -1):
             item = {**item, "status": target, "updatedAt": updated_at}
             changes.append({"term": item.get("term") or "", "key": key,
                             "term_id": item.get("term_id"), "from": current, "to": target})
@@ -76,7 +85,7 @@ def sync(rows: Optional[list[dict]] = None) -> dict:
 
 
 def mark(terms: list[str], status: str) -> dict:
-    if status not in {"wip", "live"}:
+    if status not in {CurationStatus.WIP.value, CurationStatus.LIVE.value}:
         return {"ok": False, "updated": 0, "changes": []}
     changes = []
     for term in terms:
@@ -89,8 +98,8 @@ def mark(terms: list[str], status: str) -> dict:
         """, [key])
         if not row:
             continue
-        current = row[0].get("status") or "watching"
-        if current == "parked" or _RANK.get(status, 0) <= _RANK.get(current, -1):
+        current = row[0].get("status") or CurationStatus.WATCHING.value
+        if current in {CurationStatus.PARKED.value, CurationStatus.DONE.value, CurationStatus.IGNORED.value} or _RANK.get(status, 0) <= _RANK.get(current, -1):
             continue
         radar_database.execute(
             "UPDATE radar_term_status SET status = ? WHERE term_id = ?",
