@@ -23,6 +23,8 @@ from src.app.enums import ClassifyBy, Intent, PageQueryMode
 from src.app.services.extraction_service import extraction_service
 from src.app.tools.adapters.cloudflare import database
 from src.app.tools.adapters.hotwords import d1
+
+term_key = d1.term_key
 from src.app.tools.adapters.cloudflare.sql import PAGE_QUERIES, Sql
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
