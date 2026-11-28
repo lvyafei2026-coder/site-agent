@@ -396,7 +396,8 @@ class FakeRadarDB:
                         continue
                 rows.append(row)
             if "NOT IN (" in sql:
-                seen = {term_key(value) for value in params[:-1]}
+                seen_values = params[:-1] if "LIMIT ?" in sql else params
+                seen = {term_key(value) for value in seen_values}
                 rows = [row for row in rows if row.get("term_key") not in seen]
             rows.sort(key=lambda row: (row.get("score") or 0, row.get("candidate_seen_at") or ""), reverse=True)
             if "LIMIT ?" in sql:
