@@ -150,6 +150,26 @@ def test_entry_depends_only_on_graph():
         assert not offenders, f"{rel} 穿透分层：{sorted(offenders)}"
 
 
+def test_hotword_business_data_uses_d1_not_shared_kv():
+    """热词、候选、人工状态与分析正文只能通过 D1；KV 仅保留 Agent 私有标记。"""
+    forbidden = (
+        "CloudflareKV", "get_kv", "AI_CACHE_PREFIX", "SAVED_KEY",
+        "REJECTED_KEY", "atomic_update", "kv_shape",
+    )
+    offenders = []
+    for path in APP.rglob("*.py"):
+        source = path.read_text(encoding="utf-8")
+        for token in forbidden:
+            if token in source:
+                offenders.append(f"{path.relative_to(APP)}:{token}")
+    assert not offenders, f"发现遗留共享 KV 业务层：{offenders}"
+
+    kv_source = (APP / "tools" / "adapters" / "cloudflare" / "kv.py").read_text(encoding="utf-8")
+    assert "class WorkersKV" in kv_source
+    assert 'PREFIX = "agent:"' in kv_source
+    assert "atomic_update" not in kv_source
+
+
 def test_base_is_a_pure_leaf():
     """base.py 只依赖标准库、pydantic 与两个横切常量模块：门面靠注入，不 import 分层。"""
     tree = ast.parse((APP / "tools" / "base.py").read_text(encoding="utf-8"))
