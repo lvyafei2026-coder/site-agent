@@ -315,7 +315,7 @@ def test_run_hotwords_writes_analysis_and_manual_state_to_d1(fake_radar, monkeyp
         return "1) 工具站\\n7) 结论：做，工具站能吃长尾\\n8) 信号标签：工具查询", "fake-model"
 
     monkeypatch.setattr(llm_io, "complete", fake_llm)
-    out = hotword_graph.run_hotwords(limit=20, prompt_version="v7")
+    out = hotword_graph.run_hotwords(limit=20, prompt_version="v2")
 
     assert out["ok"] is True
     assert out["fetched"] == 2 and out["analyzed"] == 2
@@ -325,7 +325,7 @@ def test_run_hotwords_writes_analysis_and_manual_state_to_d1(fake_radar, monkeyp
     rejected = fake_radar.terms["taylor swift net worth"]
     made_analysis = fake_radar.analyses["free invoice calculator"]
     rejected_status = fake_radar.statuses["taylor swift net worth"]
-    assert made_analysis["result_json"] and made_analysis["prompt_version"] == "v7"
+    assert made_analysis["result_json"] and made_analysis["prompt_version"] == "v2"
     assert made_analysis["status"] == "completed"
     assert fake_radar.statuses["free invoice calculator"]["status"] == "todo"
     assert fake_radar.statuses["free invoice calculator"]["is_favorite"] == 1
