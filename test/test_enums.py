@@ -106,13 +106,14 @@ def test_intents_match_config():
 def test_no_module_defines_its_own_status_list():
     """防止有人再把 STATUSES / HINT_NAMES 等以字面量数组抄回业务模块。
 
-    允许的定义点只有 enums.py 与「从枚举派生的兼容别名」（wordlib.py / hotword_llm_node.py）。
+    允许的定义点只有 enums.py 与从枚举派生的必要别名（D1 adapter / hotword_llm_node.py）。
     """
-    # wordlib.py 的 STATUSES/HINT_NAMES 与 hotword_llm_node.py 的 HINT_NAMES 均为枚举派生
+    # D1 adapter 与 hotword_llm_node 直接从枚举派生；wordlib 不再维护状态列表。
     from src.app.nodes import hotword_llm_node
-    from src.app.tools.adapters.hotwords import wordlib
-    assert wordlib.STATUSES == [s.value for s in CurationStatus]
-    assert wordlib.HINT_NAMES == [h.value for h in HintName]
+    from src.app.tools.adapters.hotwords import d1, wordlib
+    assert not hasattr(wordlib, 'STATUSES')
+    assert not hasattr(wordlib, 'HINT_NAMES')
+    assert d1.HINT_NAMES == {h.value for h in HintName}
     assert hotword_llm_node.HINT_NAMES == tuple(h.value for h in HintName)
 
 
