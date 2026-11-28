@@ -12,7 +12,7 @@
 
     analyze_word（逐词子图）：START → gather_serp → gather_trend → llm_analyze
                              → route_after_llm ─┬─ write_result → collect_word → END
-                                                └─ collect_word → END（没结论就不写 KV）
+                                                └─ collect_word → END（没结论也把分析状态写入 D1）
 
 点名重新分析（POST /analyze）复用同一张逐词子图，外层换成不回环的短图：
 
@@ -91,7 +91,7 @@ def resolve_steps(evidence: Optional[list[str]] = None,
 
     ★白名单是上面两张表，不是任意 registry 工具名——/hotwords 这个入口不带强鉴权，
       绝不能让它变成 git_push / send_notice 之类不可逆动作的旁路。未知名字在这里就抛
-      ValueError，由 run_hotwords 收进 state.load_error，走与 KV 不可达同一条失败收口
+      ValueError，由 run_hotwords 收进 state.load_error，走与 D1 不可达同一条失败收口
       路径（一次 IO 都不发）。
     """
     return (_resolve(evidence, EVIDENCE_STEPS, DEFAULT_EVIDENCE, "证据"),
