@@ -63,7 +63,16 @@ def _meta() -> dict[str, Any]:
     row = rows[0]
     meta = _json(row.get("metadata_json"), {})
     terms = radar_database.query("SELECT COUNT(*) AS n FROM radar_terms")
-    candidates = radar_database.query("SELECT COUNT(*) AS n FROM radar_candidates WHERE is_active = 1")
+    candidates = radar_database.query("""
+        SELECT COUNT(*) AS n
+        FROM radar_candidates c
+        LEFT JOIN radar_term_status s ON s.term_id = c.term_id
+        WHERE c.is_active = 1
+          AND COALESCE(s.status, 'new') = 'new'
+          AND COALESCE(s.is_favorite, 0) = 0
+          AND COALESCE(s.tag, '') = ''
+          AND s.rejected_at IS NULL
+    """)
     return {
         **meta,
         "runId": row.get("run_id"),
@@ -190,6 +199,39 @@ def candidate_by_term(term: str) -> dict[str, Any] | None:
         return None
     rows = radar_database.query(_BASE_SELECT + " WHERE t.term_key = ? LIMIT 1", [key])
     return _project(rows[0]) if rows else None
+
+
+def analysis_text(term: str) -> str:
+    key = term_key(term)
+    if not key:
+        return ""
+    rows = radar_database.query("""
+        SELECT a.result_json
+        FROM radar_term_analyses a
+        JOIN radar_terms t ON t.term_id = a.term_id
+        WHERE t.term_key = ? LIMIT 1
+    """, [key])
+    return str(rows[0].get("result_json") or "") if rows else ""
+
+
+def todo_rows(limit: int = 1000) -> list[dict[str, Any]]:
+    return radar_database.query("""
+        SELECT t.term_id, t.term_key, t.term, s.status, s.updated_at
+        FROM radar_term_status s
+        JOIN radar_terms t ON t.term_id = s.term_id
+        WHERE s.status = 'todo' AND s.is_favorite = 1 AND s.rejected_at IS NULL
+        ORDER BY s.updated_at ASC
+        LIMIT ?
+    """, [max(1, min(int(limit), 1000))])
+
+
+def todo_count() -> int:
+    rows = radar_database.query("""
+        SELECT COUNT(*) AS n
+        FROM radar_term_status
+        WHERE status = 'todo' AND is_favorite = 1 AND rejected_at IS NULL
+    """)
+    return int(rows[0].get("n") or 0) if rows else 0
 
 
 def read_examples() -> list[dict[str, str]]:
