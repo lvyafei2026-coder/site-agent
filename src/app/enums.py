@@ -206,7 +206,7 @@ class CandidateStatus(StrEnum):
 
 
 class CurationStatus(StrEnum):
-    """收藏表（KV saved）的跟进状态，人工按钮循环切换。与 console/src/store.js 一致。
+    """radar_term_status 的跟进状态，人工按钮循环切换。与 Console 的 radar_term_status 状态口径一致。
 
     ★与 CandidateStatus 的关系：saved 表接管 candidates 池里判定「可以做」的词之后
     的完整生命周期（见 CandidateStatus docstring 的投影说明）。
@@ -220,7 +220,7 @@ class CurationStatus(StrEnum):
 
 
 class RejectSource(StrEnum):
-    """「不做」标记（KV rejected）的来源。人工优先：AI 重复判定不改人工原因。"""
+    """「不做」标记（radar_term_status 的 rejected 字段）的来源。人工优先：AI 重复判定不改人工原因。"""
 
     AI = "ai"        # site-agent 分析后判「不做」
     MANUAL = "manual"  # 人工标记
