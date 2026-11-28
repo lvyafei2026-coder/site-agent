@@ -442,25 +442,9 @@ def fake_radar(monkeypatch):
 
 
 @pytest.fixture
-def fake_kv(monkeypatch):
-    """内存 KV 替身：生产函数一律自己取 get_kv()，测试只替换取数点。
-
-    热词线的 IO 已全部收进工具（next_candidate / read_examples / fetch_serp /
-    fetch_trend / write_hotword_result），句柄由这些适配器自取，所以逐个 patch
-    它们的 get_kv 引用；state 不再携带 kv 句柄。建页线（page_build_service）
-    同样持有自己的 get_kv 绑定，一并 patch。
-    """
-    from src.app.services import page_build_service
-    from src.app.tools.adapters.cloudflare import kv as kvmod
-    from src.app.tools.adapters.hotwords import (
-        fetch, wordlib, writeback,
-    )
-
-    fake = FakeKV()
-    for mod in (kvmod, wordlib, fetch, writeback, page_build_service):
-        monkeypatch.setattr(mod, "get_kv", lambda: fake)
-    return fake
-
+def fake_kv():
+    """Agent 私有 agent: 状态标记测试替身；不模拟热词业务存储。"""
+    return FakeKV()
 
 @pytest.fixture
 def fake():
