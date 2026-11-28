@@ -33,7 +33,7 @@ from src.app.observability.langsmith import traceable
 from src.app.services.page_build_service import slugify
 from src.app.services.prompt_service import prompt_service
 from src.app.services import term_state_service
-from src.app.tools.adapters.cloudflare.kv import AI_CACHE_PREFIX, get_kv, term_key
+from src.app.tools.adapters.hotwords import d1
 from src.app.tools.ledger_tools import LedgerOps
 from src.app.utils.logger import get_logger
 from src.app.utils.text import clip_with_count
@@ -184,17 +184,14 @@ def intent_from_analysis(text: str) -> str:
 
 
 def term_intent(term: str) -> str:
-    """读该词的 ai:v3 分析稿，取「词义与意图」；KV 未配置/读取失败一律留空。
+    """读该词的 D1 分析正文，取「词义与意图」；读取失败时该可选列留空。
 
     ★fail-open：这是报告里锦上添花的一列，读不到照常出报告，不能像写状态那样阻断。
     """
-    kv = get_kv()
-    if not kv.configured:
-        return ""
     try:
-        return intent_from_analysis(kv.get_text(AI_CACHE_PREFIX + term_key(term)) or "")
+        return intent_from_analysis(d1.analysis_text(term))
     except Exception as exc:  # noqa: BLE001 - 分析稿读不到只影响一列，不打断排产
-        log.warning("分析稿读取失败 %s：%s", term, str(exc)[:120])
+        log.warning("D1 分析稿读取失败 %s：%s", term, str(exc)[:120])
         return ""
 
 
@@ -206,7 +203,7 @@ def render_report(items: list[dict], excluded: list[dict],
     各写一遍迟早对不上（报告说 A、落库是 B）。模型只需给结构化的数组。
     ★建议新站默认由 excluded 按站名契约派生，不依赖提示词多给字段；模型若按新版
       提示词给了 new_sites，则按其提案覆盖（站名仍由 valid_new_sites 校验）。
-    ★建议新站带「词义与意图」列：直接取该词 ai:v3 分析稿的第一节结论，让采用/建站
+    ★建议新站带「词义与意图」列：直接取该词 D1 分析正文的第一节结论，让采用/建站
       时有据可依；读不到分析稿留空，前端按列位解析得到空串也不影响两按钮。
     """
     has_plan = bool(items)
