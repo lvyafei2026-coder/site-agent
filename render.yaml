@@ -29,7 +29,7 @@ services:
       - key: D1_DATABASE_ID
         sync: false
       - key: KV_NAMESPACE_ID
-        sync: false          # 与 radar / console 共用 RADAR_KV（★热词分析必须，agent 直读直写）
+        sync: false          # Agent 私有 agent: 运行标记；热词业务数据统一使用 RADAR_DB_ID
       - key: GITHUB_TOKEN
         sync: false
       - key: GH_ORG
@@ -73,7 +73,7 @@ services:
       - key: BACKGROUND_INTERVAL_SEC
         value: "21600"
       # 可选：Render 出口连不上 DuckDuckGo 时，单独给 SERP 抓取换 HTTP 出口。
-      # 留空走直连；不影响 KV REST / LLM / GitHub 等其它出站调用。
+      # 留空走直连；不影响 D1 REST / Agent 运行标记 KV / LLM / GitHub 等其它出站调用。
       - key: SERP_HTTPS_PROXY
         sync: false
       # 直连 DDG 全挂时经公共 Reader 中转换出口（默认开）；设 0 回到纯直连。
