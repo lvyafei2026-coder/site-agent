@@ -303,6 +303,22 @@ class FakeRadarDB:
         if "SELECT a.result_json" in sql:
             row = self.analyses.get(term_key(params[0]))
             return [{"result_json": row.get("result_json")} ] if row and row.get("result_json") else []
+        if "FROM radar_term_status s" in sql and "JOIN radar_terms t" in sql and "s.is_favorite = 1" in sql:
+            rows = []
+            for key, status in self.statuses.items():
+                term = self.terms.get(key)
+                if term and status.get("is_favorite") and not status.get("rejected_at"):
+                    rows.append({"term_id": term["term_id"], "term_key": key,
+                                 "term": term["term"], "status": status.get("status")})
+            return rows
+        if "FROM radar_terms t JOIN radar_term_status s" in sql and "t.term_key = ?" in sql:
+            key = term_key(params[0])
+            term = self.terms.get(key)
+            status = self.statuses.get(key)
+            if term and status and status.get("is_favorite"):
+                return [{"term": term["term"], "status": status.get("status"),
+                         "term_id": term["term_id"]}]
+            return []
         if "FROM radar_term_status s" in sql and "s.status = 'todo'" in sql:
             rows = []
             for key, status in self.statuses.items():
