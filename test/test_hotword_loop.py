@@ -22,7 +22,7 @@ from src.app.graph.edges import (
 from src.app.graph.hotword_graph import DEFAULT_EVIDENCE, DEFAULT_POST, build_word_graph
 from src.app.graph.state import initial_hotword_state
 from src.app.nodes.hotword_fetch_node import fetch_one, prepare_term
-from src.app.tools.adapters.cloudflare import kv as kvk
+from src.app.tools.adapters.hotwords import d1
 from src.app.tools.adapters.hotwords import scrape_serp, scrape_trend
 from src.app.tools.adapters.hotwords import wordlib
 from src.app.utils import llm_io
@@ -49,12 +49,13 @@ def test_term_graph_topology():
     assert "fetch_one" not in nodes
 
 
-def test_prepare_term_takes_named_term(fake_kv):
+def test_prepare_term_takes_named_term(fake_radar):
     """点名取词不看「已收藏 / 已分析」剔除：词在 saved 且已有正文时也能取到。"""
     term = "november full moon"
-    key = kvk.term_key(term)
-    fake_kv.put_json("saved", [{"key": key, "term": term, "status": "wip"}])
-    fake_kv.put_text(kvk.AI_CACHE_PREFIX + key, "旧方案正文")
+    fake_radar.add_term(term)
+    fake_radar.add_candidate(term)
+    fake_radar.set_status(term, status="wip", is_favorite=1)
+    fake_radar.set_analysis(term, result_json="旧方案正文", status="completed")
 
     s = initial_hotword_state(1, term=term)
     s1 = {**s, **prepare_term(s)}
@@ -63,7 +64,7 @@ def test_prepare_term_takes_named_term(fake_kv):
     assert s1["body"]["term"] == term and s1["examples_loaded"] is True
 
 
-def test_prepare_term_missing_term_closes(fake_kv):
+def test_prepare_term_missing_term_closes(fake_radar):
     """词库没有这个词 → has_more=False + load_error，条件边直接收尾。"""
     out = prepare_term(initial_hotword_state(1, term="no such term"))
     assert out["has_more"] is False and "找不到" in out["load_error"]
@@ -88,7 +89,7 @@ def test_route_after_fetch_and_word():
     base = {"limit": 5, "has_more": True, "loop_count": 0, "load_error": ""}
     assert route_after_fetch(base) == RouteTag.ANALYZE                              # 有词 → 子图
     assert route_after_fetch({**base, "has_more": False}) == RouteTag.SUMMARIZE     # tool 取尽
-    assert route_after_fetch({**base, "load_error": "boom"}) == RouteTag.SUMMARIZE  # KV 失败
+    assert route_after_fetch({**base, "load_error": "boom"}) == RouteTag.SUMMARIZE  # D1 失败
     assert FETCH_EDGE_MAP == {RouteTag.ANALYZE: GraphNode.ANALYZE_WORD,
                               RouteTag.SUMMARIZE: GraphNode.SUMMARY}
 
@@ -99,14 +100,16 @@ def test_route_after_fetch_and_word():
 
 
 def test_route_after_llm_skips_post_actions_without_conclusion():
-    """LLM 没产出（失败 / 空正文）就不做后置动作：不给没结论的词写 KV。"""
+    """LLM 没产出（失败 / 空正文）就不做后置动作：不给没结论的词写 D1。"""
     assert route_after_llm({"ai": {"text": "7) 结论：做"}}) == RouteTag.NEXT
     assert route_after_llm({"ai": {}}) == RouteTag.COLLECT
 
 
-def test_fetch_one_asks_tool_each_round(fake_kv, monkeypatch):
+def test_fetch_one_asks_tool_each_round(fake_radar, monkeypatch):
     """每轮 fetch 都真问一次 tool 取一个词；seen 排除本轮已取的，避免重复。"""
-    fake_kv.put_json("candidates", [{"term": f"t{i}"} for i in range(4)])
+    for i in range(4):
+        fake_radar.add_term(f"t{i}")
+        fake_radar.add_candidate(f"t{i}")
     monkeypatch.setattr(scrape_serp, "fetch_serp", lambda *a, **k: {"engine": "duckduckgo", "items": [], "attempts": []})
     monkeypatch.setattr(scrape_trend, "fetch_interest", lambda *a, **k: {"points": [], "summary": {}, "attempts": []})
     monkeypatch.setattr(llm_io, "complete", lambda m, **_: ("7) 结论：观望\n8) 信号标签：无", "fake"))
@@ -114,11 +117,11 @@ def test_fetch_one_asks_tool_each_round(fake_kv, monkeypatch):
     s = initial_hotword_state(limit=10)
     s1 = {**s, **fetch_one(s)}
     assert s1["has_more"] is True and s1["current"]["term"] == "t0"
-    assert s1["seen"] == {kvk.term_key("t0")}
+    assert s1["seen"] == {d1.term_key("t0")}
     # 第二轮：再问一次 tool，取到下一个词（不是从内存游标推进）
     s2 = {**s1, **fetch_one(s1)}
     assert s2["has_more"] is True and s2["current"]["term"] == "t1"
-    assert s2["seen"] == {kvk.term_key("t0"), kvk.term_key("t1")}
+    assert s2["seen"] == {kvk.term_key("t0"), d1.term_key("t1")}
     # 取尽后 tool 返回 None → has_more=False，条件边收尾
     s3 = {**s2, **fetch_one(s2)}
     s4 = {**s3, **fetch_one(s3)}
@@ -127,32 +130,32 @@ def test_fetch_one_asks_tool_each_round(fake_kv, monkeypatch):
     assert s5["has_more"] is False and s5["current"] is None
 
 
-def test_loop_stops_at_limit(fake_kv, monkeypatch):
+def test_loop_stops_at_limit(fake_radar, monkeypatch):
     """给 8 个候选、limit=3，端到端只分析 3 个词——limit 是图路由的真实封顶。"""
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(8)])
+    for i in range(8):
+        fake_radar.add_term(f"term {i}")
+        fake_radar.add_candidate(f"term {i}")
     monkeypatch.setattr(scrape_serp, "fetch_serp", lambda *a, **k: {"engine": "duckduckgo", "items": [], "attempts": []})
     monkeypatch.setattr(scrape_trend, "fetch_interest", lambda *a, **k: {"points": [], "summary": {}, "attempts": []})
     monkeypatch.setattr(llm_io, "complete", lambda m, **_: ("7) 结论：观望\n8) 信号标签：无", "fake"))
 
     out = hotword_graph.run_hotwords(limit=3)
     assert out["fetched"] == 3 and len(out["items"]) == 3
-    # 未分析的词不会写 AI 缓存（只回写了 3 个）
-    analyzed_keys = {kvk.term_key(f"term {i}") for i in range(3)}
-    left_keys = {kvk.term_key(f"term {i}") for i in range(3, 8)}
-    assert all(fake_kv.get_text(kvk.AI_CACHE_PREFIX + k) for k in analyzed_keys)
-    assert not any(fake_kv.get_text(kvk.AI_CACHE_PREFIX + k) for k in left_keys)
+    # 只有本轮分析的词在 D1 中生成分析记录。
+    assert all(d1.analysis_text(f"term {i}") for i in range(3))
+    assert all(not d1.analysis_text(f"term {i}") for i in range(3, 8))
 
 
-def test_loop_kv_unreachable_short_circuits(monkeypatch):
+def test_loop_d1_unreachable_short_circuits(monkeypatch):
     """候选查询抛异常时，图经条件边走 build_summary 收口为 ok=False。"""
-    class BoomKV:
-        def get_json(self, *a, **k):
-            raise RuntimeError("kv down")
+    class BoomD1:
+        def query(self, *a, **k):
+            raise RuntimeError("D1 down")
 
-        def list_keys(self, *a, **k):
-            raise RuntimeError("kv down")
+        def execute(self, *a, **k):
+            raise RuntimeError("D1 down")
 
-    monkeypatch.setattr(wordlib, "get_kv", lambda: BoomKV())
+    monkeypatch.setattr(d1, "radar_database", BoomD1())
     out = hotword_graph.run_hotwords(limit=5)
     assert out["ok"] is False and "候选查询失败" in out["error"]
     assert out["items"] == [] and out["fetched"] == 0
