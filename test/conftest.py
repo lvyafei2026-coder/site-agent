@@ -242,6 +242,194 @@ class FakeKV:
         return True
 
 
+class FakeRadarDB:
+    """内存版 radar-db，覆盖热词、分析与人工状态所需的 D1 查询。"""
+
+    def __init__(self):
+        self.terms = {}
+        self.candidates = {}
+        self.statuses = {}
+        self.analyses = {}
+        self.runs = []
+        self.queries = []
+        self.executes = []
+
+    def add_term(self, term, **fields):
+        from src.app.tools.adapters.hotwords.d1 import term_key
+        key = term_key(term)
+        term_id = fields.pop("term_id", len(self.terms) + 1)
+        self.terms[key] = {
+            "term_id": term_id, "term_key": key, "term": term,
+            "latest_traffic": 0, "total_geo_count": 0, "geos_json": "[]",
+            "hints_json": "[]", "related_json": "[]", "source": "trends",
+            "signal_score": 0, **fields,
+        }
+        return self.terms[key]
+
+    def add_candidate(self, term, **fields):
+        from src.app.tools.adapters.hotwords.d1 import term_key
+        key = term_key(term)
+        row = self.terms[key]
+        self.candidates[key] = {
+            "score": 0, "signals_json": "[]", "geos_json": "[]",
+            "related_json": "[]", "traffic": 0, "geo_count": 0,
+            "survival_rounds": 1, "first_entered_at": "2026-11-28T00:00:00.000Z",
+            "last_seen_at": "2026-11-28T00:00:00.000Z", "is_active": 1,
+            **fields,
+        }
+        return row
+
+    def set_status(self, term, **fields):
+        from src.app.tools.adapters.hotwords.d1 import term_key
+        self.statuses[term_key(term)] = {
+            "status": "new", "is_favorite": 0, "tag": None,
+            "rejected_at": None, "rejected_reason": None,
+            "rejected_source": None, "hints_override_json": None,
+            "updated_at": "2026-11-28T00:00:00.000Z", **fields,
+        }
+
+    def set_analysis(self, term, **fields):
+        from src.app.tools.adapters.hotwords.d1 import term_key
+        self.analyses[term_key(term)] = {
+            "status": "completed", "verdict": None, "summary": "",
+            "result_json": "", "serp_json": None, "trend_json": None,
+            "model": None, "prompt_version": None, **fields,
+        }
+
+    def query(self, sql, params=None):
+        from src.app.tools.adapters.hotwords.d1 import term_key
+        params = params or []
+        self.queries.append((sql, params))
+        if "SELECT a.result_json" in sql:
+            row = self.analyses.get(term_key(params[0]))
+            return [{"result_json": row.get("result_json")} ] if row and row.get("result_json") else []
+        if "FROM radar_term_status s" in sql and "s.status = 'todo'" in sql:
+            rows = []
+            for key, status in self.statuses.items():
+                term = self.terms.get(key)
+                if term and status.get("status") == "todo" and status.get("is_favorite") and not status.get("rejected_at"):
+                    rows.append({**{k: term[k] for k in ("term_id", "term_key", "term")},
+                                 "status": status["status"], "updated_at": status.get("updated_at")})
+            rows.sort(key=lambda row: row.get("updated_at") or "")
+            return rows[:int(params[0] if params else 1000)]
+        if "SELECT COUNT(*) AS n" in sql and "FROM radar_term_status" in sql:
+            n = sum(1 for s in self.statuses.values()
+                    if s.get("status") == "todo" and s.get("is_favorite") and not s.get("rejected_at"))
+            return [{"n": n}]
+        if "SELECT COUNT(*) AS n" in sql and "FROM radar_terms" in sql:
+            return [{"n": len(self.terms)}]
+        if "SELECT COUNT(*) AS n" in sql and "FROM radar_candidates" in sql:
+            n = sum(1 for key, cand in self.candidates.items()
+                    if cand.get("is_active") and self._eligible(key))
+            return [{"n": n}]
+        if "FROM radar_runs ORDER BY" in sql:
+            return self.runs[:1]
+        if "FROM radar_term_status s" in sql and "rejected_reason" in sql:
+            out = []
+            for key, status in self.statuses.items():
+                if status.get("rejected_at") and status.get("rejected_source") == "manual" and key in self.terms:
+                    out.append({"term": self.terms[key]["term"],
+                                "rejected_reason": status.get("rejected_reason"),
+                                "rejected_source": status.get("rejected_source"),
+                                "rejected_at": status.get("rejected_at")})
+            return out[:100]
+        if "FROM radar_terms t" in sql and "LEFT JOIN radar_candidates c" in sql:
+            rows = []
+            exact = params[0] if "WHERE t.term_key = ?" in sql and params else None
+            for key, term in self.terms.items():
+                if exact is not None and key != exact:
+                    continue
+                candidate = self.candidates.get(key, {})
+                status = self.statuses.get(key, {})
+                analysis = self.analyses.get(key, {})
+                row = {
+                    **term,
+                    "score": candidate.get("score"),
+                    "signals_json": candidate.get("signals_json"),
+                    "candidate_geos_json": candidate.get("geos_json"),
+                    "candidate_related_json": candidate.get("related_json"),
+                    "candidate_traffic": candidate.get("traffic"),
+                    "geo_count": candidate.get("geo_count"),
+                    "candidate_rounds": candidate.get("survival_rounds"),
+                    "first_entered_at": candidate.get("first_entered_at"),
+                    "candidate_seen_at": candidate.get("last_seen_at"),
+                    "status": status.get("status"),
+                    "is_favorite": status.get("is_favorite"),
+                    "tag": status.get("tag"),
+                    "rejected_at": status.get("rejected_at"),
+                    "rejected_reason": status.get("rejected_reason"),
+                    "rejected_source": status.get("rejected_source"),
+                    "hints_override_json": status.get("hints_override_json"),
+                    "analysis_status": analysis.get("status"),
+                    "result_json": analysis.get("result_json"),
+                    "serp_json": analysis.get("serp_json"),
+                    "trend_json": analysis.get("trend_json"),
+                }
+                if "c.is_active = 1" in sql and not candidate.get("is_active"):
+                    continue
+                if "COALESCE(s.status, 'new') = 'new'" in sql and not self._eligible(key):
+                    continue
+                if "COALESCE(a.status, '') <> 'completed'" in sql and analysis.get("status") == "completed":
+                    continue
+                if "WHERE s.status = ?" in sql:
+                    if status.get("status") != (params[0] if params else None) or not status.get("is_favorite"):
+                        continue
+                rows.append(row)
+            rows.sort(key=lambda row: (row.get("score") or 0, row.get("candidate_seen_at") or ""), reverse=True)
+            if "LIMIT ?" in sql:
+                limit = int(params[-1])
+                rows = rows[:limit]
+            return rows
+        return []
+
+    def _eligible(self, key):
+        status = self.statuses.get(key, {})
+        return (status.get("status") in (None, "new")
+                and not status.get("is_favorite")
+                and not status.get("tag")
+                and not status.get("rejected_at"))
+
+    def execute(self, sql, params=None):
+        from src.app.tools.adapters.hotwords.d1 import term_key
+        params = params or []
+        self.executes.append((sql, params))
+        low = sql.lower()
+        if "insert into radar_term_analyses" in low:
+            key = term_key(params[-1])
+            if key in self.terms:
+                self.analyses[key] = {
+                    "status": "running", "verdict": params[0], "summary": params[1],
+                    "result_json": params[2], "model": params[3],
+                    "prompt_version": params[4], "result_version": "v1",
+                }
+        elif "update radar_term_analyses" in low and "status = 'completed'" in low:
+            key = term_key(params[-1])
+            if key in self.analyses:
+                self.analyses[key].update({"status": "completed", "completed_at": params[0]})
+        elif "update radar_term_analyses" in low and "status = 'failed'" in low:
+            key = term_key(params[-1])
+            if key in self.analyses:
+                self.analyses[key].update({"status": "failed", "error_message": params[0]})
+        elif "insert into radar_term_status" in low:
+            if "hints_override_json" in low:
+                key = term_key(params[-1])
+                self.statuses.setdefault(key, {}).update({"hints_override_json": params[0]})
+            elif "status, is_favorite" in low and "todo" in low:
+                key = term_key(params[-1])
+                self.statuses.setdefault(key, {}).update({"status": "todo", "is_favorite": 1})
+            elif "rejected_at" in low:
+                key = term_key(params[-1])
+                self.statuses.setdefault(key, {}).update({
+                    "status": "new", "is_favorite": 0, "rejected_at": params[0],
+                    "rejected_reason": params[1], "rejected_source": "ai",
+                })
+        elif "update radar_term_status set status" in low:
+            term_id = params[-1]
+            for key, term in self.terms.items():
+                if term["term_id"] == term_id:
+                    self.statuses.setdefault(key, {})["status"] = params[0]
+
+
 @pytest.fixture
 def fake_kv(monkeypatch):
     """内存 KV 替身：生产函数一律自己取 get_kv()，测试只替换取数点。
