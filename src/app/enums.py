@@ -209,11 +209,15 @@ class CurationStatus(StrEnum):
     不会写入 D1 status 列；其余成员对应 D1 中实际存储的状态。
     """
 
-    SAVED = "saved"    # 先收藏
-    TODO = "todo"      # 待开发：Agent 判定「可以做」后自动置入，等人工开工
-    WIP = "wip"        # 开发中
-    LIVE = "live"      # 已上线
-    PARKED = "parked"  # 暂时搁置：已关注但暂不投入
+    NEW = "new"          # 新词，尚未人工整理
+    WATCHING = "watching"  # 已关注
+    SAVED = "saved"        # Agent 输出中的收藏展示态，不写入 D1 status
+    TODO = "todo"          # 待开发：Agent 判定「可以做」后自动置入
+    WIP = "wip"            # 开发中
+    LIVE = "live"          # 已上线
+    PARKED = "parked"      # 暂时搁置
+    DONE = "done"          # 已完成
+    IGNORED = "ignored"    # 已忽略
 
 
 class RejectSource(StrEnum):
