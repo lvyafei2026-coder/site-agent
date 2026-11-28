@@ -253,7 +253,8 @@ class FakeRadarDB:
             row = self.analyses.get(term_key(params[0]), {})
             return [{"serp_json": row.get("serp_json"), "trend_json": row.get("trend_json")}]
 
-        if "FROM radar_term_status s" in sql and "JOIN radar_terms t" in sql and "s.is_favorite = 1" in sql:
+        if ("FROM radar_term_status s" in sql and "JOIN radar_terms t" in sql
+                and "s.is_favorite = 1" in sql and "s.status = 'todo'" not in sql):
             rows = []
             for key, status in self.statuses.items():
                 term = self.terms.get(key)
