@@ -424,10 +424,13 @@ class FakeRadarDB:
 def fake_radar(monkeypatch):
     """共享 radar-db 的内存替身，热词、分析和人工状态统一通过它读写。"""
     from src.app.tools.adapters.hotwords import d1, state_sync
+    from src.app.services import page_build_service
 
     fake = FakeRadarDB()
     monkeypatch.setattr(d1, "radar_database", fake)
     monkeypatch.setattr(state_sync, "radar_database", fake)
+    monkeypatch.setattr(state_sync, "database", fake)
+    monkeypatch.setattr(page_build_service, "database", fake)
     return fake
 
 
