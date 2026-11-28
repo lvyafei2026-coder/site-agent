@@ -417,7 +417,8 @@ class FakeRadarDB:
         params = params or []
         self.executes.append((sql, params))
         low = sql.lower()
-        if "insert into radar_term_analyses" in low:
+        if ("insert into radar_term_analyses" in low
+                and "serp_json" not in low and "trend_json" not in low):
             key = term_key(params[-1])
             if key in self.terms:
                 self.analyses[key] = {
