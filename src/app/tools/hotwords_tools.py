@@ -53,8 +53,8 @@ class HotwordsOps:
     def fetch_trend(self, term):
         return fetch.trend(term)
 
-    def write_hotword_result(self, item, text, verdict, reason="", hints=None):
-        return writeback.write_result(item, text, hints, verdict, reason)
+    def write_hotword_result(self, item, text, verdict, reason="", hints=None, model=""):
+        return writeback.write_result(item, text, hints, verdict, reason, model)
 
     def sync_term_status(self):
         return state_sync.sync()
@@ -126,7 +126,7 @@ class FetchTrendTool(RuntimeTool):
 
 
 class WriteHotwordResultTool(RuntimeTool):
-    """把一个词的分析结论写回共享 KV：正文先写，成功后才写信号标签与跟进状态（做→saved/todo，不做→rejected，观望只留正文）。幂等 upsert，可重复执行。"""
+    """把分析正文、结论、信号标签和跟进状态写入 radar-db。"""
 
     tool_name = "write_hotword_result"
     method = "write_hotword_result"
@@ -138,6 +138,7 @@ class WriteHotwordResultTool(RuntimeTool):
         verdict: str = Field(..., description="结论：做 / 观望 / 不做")
         reason: str = Field("", description="判定理由（不做时写进 rejected 表）")
         hints: Optional[list[str]] = Field(None, description="信号标签；None = 正文里解析不出，不覆盖原标签")
+        model: str = Field("", description="本次分析使用的模型")
 
 
 class SyncTermStatusTool(RuntimeTool):
