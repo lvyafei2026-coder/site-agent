@@ -46,11 +46,11 @@ START → classify_intent → run_processing → validate_result
 ```python
 START → fetch_one（每轮问 tool 要一个词）→ analyze_one → should_continue
                     ├─ fetch_one（tool 还给得出词、未达 limit）
-                    └─ END（tool 取尽 / 达 limit / KV 失败）
+                    └─ END（tool 取尽 / 达 limit / D1 失败）
 ```
 ★这是用户视角的固定流程：每次真去问 tool 取一个词、分析、再问「还有吗」，有就继续、
 没有就结束，串行推进。`nodes/hotword_nodes.py` 里没有快照队列和 Python `while/for`——
-循环完全由条件边驱动；`seen` 集合只在本轮内排除已取过的 key（KV 最终一致兜底）。
+循环完全由条件边驱动；`seen` 集合只在本轮内排除已取过的 term；持久化候选与状态均以 D1 为准。
 运行入口 `run_hotwords()` 与图装配同处 `graph/hotword_graph.py`。
 装配只依赖 `nodes/hotword_nodes.py` 的节点逻辑，两图经 `graph/__init__.py` 统一导出，
 顶层静态取图，无函数内 import。节点逻辑在 `nodes/hotword_nodes.py`，单词分析在
@@ -199,10 +199,10 @@ class GetHotwordsTool(RuntimeTool):
 |---|---|---|
 | `cloudflare/` | `client` | `CloudflareClient.url/request/result`（Bearer + 超时） |
 | | `database` | `D1Database.query / execute` |
-| | `kv` | ★KV 唯一模块：`CloudflareKV`（共享表，fail-open，atomic_update+锁）+ `WorkersKV`（`agent:` 前缀，fail-fast）+ 键名契约；`__init__` 里 `keyvalue` 是 WorkersKV 单例 |
+| | `kv` | 仅保留 `WorkersKV`（`agent:` 前缀，fail-fast），只存 Agent 短期运行标记；不再提供热词共享业务表、整表读改写或 KV fallback |
 | | `sql` | `Sql` / `PAGE_QUERIES` / `LEDGER_TABLES` / `SqlBuilder` |
-| `terms/` | `curation` | `snapshot(status, limit)` → `{items, meta, interests}`（只读共享 KV）+ `upsert_saved / upsert_rejected / set_hint_override`（与 console store.js 对齐的写侧口径） |
-| | `hotwords` | adapters 只读门面：只聚合本层叶子符号（不 re-export graph / services 入口，避免反向依赖）；hotword_contract（共享叶子：候选筛选+trace 常量）+ hotword_fetch（取数）+ hotword_criteria（判据）+ hotword_llm + hotword_kv_io（写账本）。上层编排见 `graph/hotword_graph.py`，节点见 `nodes/hotword_nodes.py`，单词分析见 `services/hotword_service.py`。依赖单向无环：graph → nodes → services → adapters → cloudflare.kv |
+| `terms/` | `curation` | `snapshot(status, limit)` → `{items, meta}`（读 radar-db）；人工状态通过 D1 的 `radar_term_status` 写入 |
+| | `hotwords` | adapters 只读门面：只聚合本层叶子符号（不 re-export graph / services 入口，避免反向依赖）；hotword_contract（候选筛选+trace 常量）+ hotword_fetch（取数）+ hotword_criteria（判据）+ hotword_llm + hotword_d1（读写 radar-db）。上层编排见 `graph/hotword_graph.py`，节点见 `nodes/hotword_nodes.py`，单词分析见 `services/hotword_service.py`。依赖单向无环：graph → nodes → services → adapters → cloudflare.database |
 | | `gsc` | `search_analytics(days, dimensions)`；无凭据返回 `[]` |
 | | `reddit` | `search(query, limit, timeframe)` 只读 |
 | | `scrape_serp` / `scrape_trend` | DDG SERP / Google Trends 抓取 |
@@ -274,7 +274,7 @@ validation=Validation passed.; tools=3; errors=0
 | `agent_tool_calls` | 工具调用审计（`write_ledger` 可写） | `event_key` | upsert |
 | `agent_idempotency` | 幂等键（`write_ledger` 可写） | `idem_key` | upsert |
 
-KV 键统一 `agent:` 前缀，与 radar / console 共用同一个命名空间。
+Agent 运行标记使用独立的 `agent:` 前缀；热词业务数据不再写入 KV。
 
 ## 9. Checkpointer
 
