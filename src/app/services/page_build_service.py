@@ -19,12 +19,11 @@ import re
 from typing import Any, Optional
 
 from src.app.config import SITES
-from src.app.enums import ClassifyBy, CurationStatus, Intent, PageQueryMode
+from src.app.enums import ClassifyBy, Intent, PageQueryMode
 from src.app.services.extraction_service import extraction_service
 from src.app.tools.adapters.cloudflare import database
-from src.app.tools.adapters.cloudflare.kv import AI_CACHE_PREFIX, SAVED_KEY, get_kv, term_key
+from src.app.tools.adapters.hotwords import d1
 from src.app.tools.adapters.cloudflare.sql import PAGE_QUERIES, Sql
-from src.app.utils.kv_shape import kv_list
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _NUM_HEADING = re.compile(r"(?:^|\n)\s*\d+\)\s*([^\n]{2,40})\n?")
@@ -151,34 +150,29 @@ def _planned_rows(limit: int = 5) -> list[dict[str, Any]]:
 
 
 def pick_word(term: Optional[str] = None) -> Optional[dict[str, Any]]:
-    """取一条要建页的词，连带它的 ai:v3 方案正文与排产给的目标站点。
+    """取一条要建页的词，正文从 radar-db.radar_term_analyses 读取。
 
-    显式给 term 就只查该词；否则**先读排产计划**（agent_pages 里 status=planned
-    的行，写入顺序即优先级顺序），计划里有带正文的词就用它和它定的站点；
-    计划为空或都没正文时回退 saved 表顺序自己找一条。
-    没有正文的词跳过——没分析过的词不该建页（漏斗顺序 = 分析筛选 → 排产 → 建页）。
-    找不到返回 None（本轮无事可做）。
+    显式给 term 就只查该词；否则先读排产计划，再按待开发状态的更新时间取队列。
+    没有分析正文的词跳过，避免未分析词进入建页流程。
     """
-    kv = get_kv()
     if term:
-        text = kv.get_text(AI_CACHE_PREFIX + term_key(term))
+        text = d1.analysis_text(term)
         return {"term": term, "text": text} if text else None
     for row in _planned_rows():
-        t = str(row.get("keyword") or "")
-        if not t:
+        current = str(row.get("keyword") or "")
+        if not current:
             continue
-        text = kv.get_text(AI_CACHE_PREFIX + term_key(t))
+        text = d1.analysis_text(current)
         if text:
-            return {"term": t, "text": text, "site": str(row.get("site") or "")}
-    for row in kv_list(kv, SAVED_KEY):
-        if not isinstance(row, dict) or row.get("status") != CurationStatus.TODO.value:
+            return {"term": current, "text": text, "site": str(row.get("site") or "")}
+    for row in d1.todo_rows():
+        current = str(row.get("term") or "")
+        if not current:
             continue
-        t = str(row.get("term") or "")
-        text = kv.get_text(AI_CACHE_PREFIX + term_key(t))
+        text = d1.analysis_text(current)
         if text:
-            return {"term": t, "text": text}
+            return {"term": current, "text": text}
     return None
-
 
 def retarget_planned_site(term: str, text: str = "") -> dict[str, Any]:
     """重新分析后重判目标站：命中已有站就改该词待建行的 site。
@@ -186,8 +180,7 @@ def retarget_planned_site(term: str, text: str = "") -> dict[str, Any]:
     ★只在「点名重新分析」（POST /analyze）的收尾调用，批量候选池分析不碰台账——
       那批词还没有 planned 行，改了也是空操作。
 
-    判定复用 classify_site（规则别名 + LLM 清单），正文优先用本次分析新写的 ai:v3；
-    没传就从 KV 读。结果分三种：
+    判定复用 classify_site（规则别名 + LLM 清单），正文优先用本次分析新写的内容；没传就从 radar-db 读取。结果分三种：
       - 命中已有站且与台账不同 → UPDATE agent_pages，返回 {changed:True, site, by}
       - 命中但和台账一样 → {changed:False, site, by}（幂等，不写）
       - 判不出站（无匹配）→ {changed:False, site:"", by}，保留原新建站行
@@ -198,7 +191,7 @@ def retarget_planned_site(term: str, text: str = "") -> dict[str, Any]:
     out: dict[str, Any] = {"changed": False, "site": "", "by": ClassifyBy.NONE.value,
                            "term": term}
     try:
-        body = text or get_kv().get_text(AI_CACHE_PREFIX + term_key(term)) or ""
+        body = text or d1.analysis_text(term)
         cls = classify_site(term, body)
     except Exception as exc:  # noqa: BLE001 - 归类失败不打断 analyze
         out["reason"] = f"站点重判失败：{str(exc)[:120]}"
@@ -222,9 +215,5 @@ def retarget_planned_site(term: str, text: str = "") -> dict[str, Any]:
 
 
 def todo_pool_size() -> int:
-    """待开发池大小（汇总/日志用）。读失败按 0，不阻塞建页。"""
-    try:
-        return sum(1 for r in kv_list(get_kv(), SAVED_KEY)
-                   if isinstance(r, dict) and r.get("status") == CurationStatus.TODO.value)
-    except Exception:  # noqa: BLE001 - KV 漂移时汇总口径失败不该打断主流程
-        return 0
+    """待开发池大小（汇总/日志用），直接统计 radar-db。"""
+    return d1.todo_count()
