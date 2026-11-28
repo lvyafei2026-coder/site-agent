@@ -280,32 +280,36 @@ def _set_verdict_status(term: str, verdict: str, reason: str) -> str:
     return ""
 
 
-def _write_analysis(term: str, text: str, verdict: str, model: str) -> None:
+def _write_analysis(term: str, text: str, verdict: str, model: str,
+                    prompt_version: str) -> None:
     now = _now()
     key = term_key(term)
     radar_database.execute("""
         INSERT INTO radar_term_analyses (
           term_id, status, verdict, summary, result_json, model,
-          result_version, started_at, completed_at
+          prompt_version, result_version, started_at, completed_at
         )
-        SELECT term_id, 'running', ?, ?, ?, ?, 'v1', ?, NULL
+        SELECT term_id, 'running', ?, ?, ?, ?, ?, 'v1', ?, NULL
         FROM radar_terms WHERE term_key = ?
         ON CONFLICT(term_id) DO UPDATE SET
           status = 'running', verdict = excluded.verdict,
           summary = excluded.summary, result_json = excluded.result_json,
-          model = excluded.model, result_version = excluded.result_version,
+          model = excluded.model, prompt_version = excluded.prompt_version,
+          result_version = excluded.result_version,
           started_at = excluded.started_at, completed_at = NULL,
           error_message = NULL
-    """, [verdict or None, text[:500], text, model or None, now, key])
+    """, [verdict or None, text[:500], text, model or None,
+          prompt_version or None, now, key])
 
 
 def write_result(term: str, text: str, hints: list[str] | None,
-                 verdict: str, reason: str = "", model: str = "") -> dict[str, Any]:
-    """正文、人工状态、分析状态写入同一 D1。"""
+                 verdict: str, reason: str = "", model: str = "",
+                 prompt_version: str = "") -> dict[str, Any]:
+    """正文、人工状态、分析状态与提示词版本写入同一 D1。"""
     key = term_key(term)
     if not key:
         raise ValueError("term required")
-    _write_analysis(term, text, verdict, model)
+    _write_analysis(term, text, verdict, model, prompt_version)
     if hints is not None:
         _set_hints(term, hints)
     status = _set_verdict_status(term, verdict, reason)
