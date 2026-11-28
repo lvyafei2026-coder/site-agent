@@ -27,7 +27,7 @@ def _capture(monkeypatch):
     return written
 
 
-def test_plan_saves_planned_rows_and_renders_report(monkeypatch):
+def test_plan_saves_planned_rows_and_renders_report(monkeypatch, fake_radar):
     """结构化输出 → 入选词按顺序写 planned 行，报告由代码渲染并与台账一致。"""
     written = _capture(monkeypatch)
     monkeypatch.setattr(planning_mod, "complete_json", _json({
@@ -253,7 +253,7 @@ def test_render_report_shows_intent_column(monkeypatch):
             "is-market-open-today.toolara.dev | 无匹配站点 | — |") in out
 
 
-def test_plan_ignores_model_written_report(monkeypatch):
+def test_plan_ignores_model_written_report(monkeypatch, fake_radar):
     """模型自带 report 与 items 分叉时，报告以结构化数据为准，不采信自带正文。"""
     _capture(monkeypatch)
     monkeypatch.setattr(planning_mod, "complete_json", _json({
