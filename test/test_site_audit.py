@@ -46,6 +46,13 @@ OLD_PAGE = """<html><head><title>Is It Black Friday Today? Check the Date</title
 """
 
 
+def _seed_todo(fake_radar, term):
+    fake_radar.add_term(term)
+    fake_radar.set_status(term, status="todo", is_favorite=1)
+    fake_radar.set_analysis(term, result_json="Analysis paragraph for " + term + ". " * 12,
+                            status="completed")
+
+
 def _site(tmp_path: Path, monkeypatch, pages: dict[str, str] | None = None):
     """把 blackfriday 的仓库指向 tmp_path，避免测试碰真仓库。"""
     public = tmp_path / "public"
@@ -132,10 +139,10 @@ def test_style_brief_carries_existing_pages_and_writing_rule():
     assert "独立内容页" in added and "锚点导航" in added
 
 
-def test_page_graph_runs_audit_between_plan_and_write(fake, fake_kv, monkeypatch):
+def test_page_graph_runs_audit_between_plan_and_write(fake, fake_radar, monkeypatch):
     from test.test_page_build import _seed_todo, _stub_extract, _SITE_OK
     _stub_extract(monkeypatch, _SITE_OK)
-    _seed_todo(fake_kv, "free invoice generator")
+    _seed_todo(fake_radar, "free invoice generator")
     # 用 pure 桩替代 clone：仓库里没有这个词的页面 → 可新增
     monkeypatch.setattr(services.site_audit_service, "ensure_repo",
                         lambda _site: Path("/nonexistent-repo-for-test"))
@@ -146,10 +153,10 @@ def test_page_graph_runs_audit_between_plan_and_write(fake, fake_kv, monkeypatch
     assert out["stage"] == "write" and fake.counts["render_files"] == 0
 
 
-def test_duplicate_page_blocked_before_any_write(fake, fake_kv, monkeypatch, tmp_path):
+def test_duplicate_page_blocked_before_any_write(fake, fake_radar, monkeypatch, tmp_path):
     from test.test_page_build import _seed_todo, _stub_extract, _SITE_OK
     _stub_extract(monkeypatch, _SITE_OK)
-    _seed_todo(fake_kv, "is it black friday today")
+    _seed_todo(fake_radar, "is it black friday today")
     _site(tmp_path, monkeypatch, {"is-it-black-friday-today.html": OLD_PAGE})
     out = graph.run_page_build("is it black friday today", confirm=True)
     assert out["ok"] is False and out["stage"] == "audit"
@@ -158,10 +165,10 @@ def test_duplicate_page_blocked_before_any_write(fake, fake_kv, monkeypatch, tmp
     assert "不新增" in out["note"]
 
 
-def test_enhance_mode_overrides_skip(fake, fake_kv, monkeypatch, tmp_path):
+def test_enhance_mode_overrides_skip(fake, fake_radar, monkeypatch, tmp_path):
     from test.test_page_build import _seed_todo, _stub_extract, _SITE_OK
     _stub_extract(monkeypatch, _SITE_OK)
-    _seed_todo(fake_kv, "is it black friday today")
+    _seed_todo(fake_radar, "is it black friday today")
     _site(tmp_path, monkeypatch, {"is-it-black-friday-today.html": OLD_PAGE})
     out = graph.run_page_build("is it black friday today", confirm=True,
                                planned_site="invoices", mode="enhance")
