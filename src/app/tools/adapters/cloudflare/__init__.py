@@ -12,6 +12,8 @@
 + WorkersKV（agent: 前缀、fail-fast）+ atomic_update + table_lock + 键名契约。
 """
 
+from src.app.config import RADAR_DB_ID
+
 from .client import CloudflareClient
 from .database import D1Database
 from .kv import (
@@ -24,9 +26,10 @@ from .kv import (
 
 _client = CloudflareClient()
 database = D1Database(_client)
+radar_database = D1Database(CloudflareClient(database_id=RADAR_DB_ID))
 keyvalue = WorkersKV(CloudflareKV.from_env())
 
 __all__ = [
     "CloudflareClient", "CloudflareKV", "D1Database", "WorkersKV",
-    "atomic_update", "get_kv", "table_lock", "database", "keyvalue",
+    "atomic_update", "get_kv", "table_lock", "database", "radar_database", "keyvalue",
 ]
