@@ -61,14 +61,14 @@ class HotwordsOps:
 
 
 class GetHotwordsTool(RuntimeTool):
-    """读取选题雷达候选关键词，并返回 meta（updatedMs 抓取时间、geosOk 成功区域数、raw 原始条数）。判断有无新数据必须看 meta。doing=未跟进（candidates）；todo=待开发（saved 表，候选池分析判「做」的产出，word_plan_page 排产用）。"""
+    """读取选题雷达候选关键词，并返回 meta（updatedMs 抓取时间、geosOk 成功区域数、raw 原始条数）。判断有无新数据必须看 meta。doing=未跟进（candidates）；todo=待开发（radar_term_status，候选池分析判「做」的产出，word_plan_page 排产用）。"""
 
     tool_name = "get_hotwords"
     method = "hotwords"
 
     class Input(BaseModel):
         status: str = Field(CandidateStatus.DOING.value,
-                            description="doing=未跟进（candidates 投影）；todo=待开发（saved 表过滤）")
+                            description="doing=未跟进（radar_candidates 查询）；todo=待开发（radar_term_status 过滤）")
         limit: int = Field(40, description="最多返回几条，默认 40")
 
 
@@ -80,7 +80,7 @@ class NextCandidateTool(RuntimeTool):
 
     class Input(BaseModel):
         seen: list[str] = Field(default_factory=list,
-                                description="本轮已取过的词 key，防 KV 最终一致导致重复取词")
+                                description="本轮已取过的词 key，防 本轮 seen 集合防止重复取词")
 
 
 class ResolveTermTool(RuntimeTool):
@@ -104,7 +104,7 @@ class ReadExamplesTool(RuntimeTool):
 
 
 class FetchSerpTool(RuntimeTool):
-    """补 SERP 辨形证据：读 serp:v1: 缓存，缺失则现抓 DuckDuckGo 并写回缓存与竞争度表。源级不可用时 ok=False、retryable=True，编排层据此让后续词跳过该源。"""
+    """补 SERP 辨形证据：读 radar_term_analyses.serp_json 缓存，过期时现抓 DuckDuckGo 并写回 D1。源级不可用时 ok=False、retryable=True，编排层据此让后续词跳过该源。"""
 
     tool_name = "fetch_serp"
     method = "fetch_serp"
@@ -115,7 +115,7 @@ class FetchSerpTool(RuntimeTool):
 
 
 class FetchTrendTool(RuntimeTool):
-    """补趋势证据：读 trend:v1: 缓存，缺失则现抓 Google Trends 并写回缓存与 interests 摘要表。源级不可用时 ok=False、retryable=True。"""
+    """补趋势证据：读 radar_term_analyses.trend_json 缓存，过期时现抓 Google Trends 并写回 D1。源级不可用时 ok=False、retryable=True。"""
 
     tool_name = "fetch_trend"
     method = "fetch_trend"
@@ -136,7 +136,7 @@ class WriteHotwordResultTool(RuntimeTool):
         item: dict[str, Any] = Field(..., description="候选词条目（term / key / related / geos / traffic…）")
         text: str = Field(..., description="LLM 分析正文")
         verdict: str = Field(..., description="结论：做 / 观望 / 不做")
-        reason: str = Field("", description="判定理由（不做时写进 rejected 表）")
+        reason: str = Field("", description="判定理由（不做时写进 radar_term_status）")
         hints: Optional[list[str]] = Field(None, description="信号标签；None = 正文里解析不出，不覆盖原标签")
         model: str = Field("", description="本次分析使用的模型")
 
