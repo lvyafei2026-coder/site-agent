@@ -79,7 +79,7 @@ def sync(rows: Optional[list[dict]] = None) -> dict:
     projected, changes = project(source, favorites)
     for change in changes:
         radar_database.execute(
-            "UPDATE radar_term_status SET status = ? WHERE term_id = ? AND is_favorite = 1",
+            "UPDATE radar_term_status SET status = ? WHERE term_id = ? AND is_favorite = 1 AND rejected_at IS NULL",
             [change["to"], change["term_id"]],
         )
     return {"ok": True, "updated": len(changes), "changes": changes}
@@ -95,6 +95,7 @@ def mark(terms: list[str], status: str) -> dict:
             SELECT t.term, s.status, s.term_id
             FROM radar_terms t JOIN radar_term_status s ON s.term_id = t.term_id
             WHERE t.term_key = ? AND s.is_favorite = 1
+              AND s.rejected_at IS NULL
             LIMIT 1
         """, [key])
         if not row:
