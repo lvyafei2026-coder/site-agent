@@ -185,3 +185,47 @@ def test_registry_never_falls_back_to_older_version(monkeypatch):
     reg = PromptRegistry()
     with pytest.raises(RuntimeError, match="/rules/prompts"):
         reg.load("word_plan_page")
+
+
+def test_http_fetch_uses_radar_prompt_tables(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.app.prompts.d1_source import _http_fetch
+
+    calls = []
+
+    def post(url, *, headers, json, timeout):
+        calls.append(json["sql"])
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"success": True, "result": [
+                {"success": True, "results": []}
+            ]},
+        )
+
+    monkeypatch.setattr("src.app.prompts.d1_source.requests.post", post)
+    _http_fetch("account", "token", "database")
+
+    assert calls == [
+        "SELECT task, version, content FROM radar_prompts_config",
+        "SELECT task, version FROM radar_prompt_defaults_config",
+    ]
+
+
+def test_http_fetch_rejects_d1_statement_failure(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.app.prompts.d1_source import _http_fetch
+
+    monkeypatch.setattr(
+        "src.app.prompts.d1_source.requests.post",
+        lambda *args, **kwargs: SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"success": True, "result": [
+                {"success": False, "errors": [{"message": "no such table"}]}
+            ]},
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="no such table"):
+        _http_fetch("account", "token", "database")
