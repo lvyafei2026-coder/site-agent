@@ -286,8 +286,15 @@ class FakeRadarDB:
         if "SELECT COUNT(*) AS n" in sql and "FROM radar_terms" in sql:
             return [{"n": len(self.terms)}]
         if "SELECT COUNT(*) AS n" in sql and "FROM radar_candidates" in sql:
-            n = sum(1 for key, cand in self.candidates.items()
-                    if cand.get("is_active") and self._eligible(key))
+            n = 0
+            for key, candidate in self.candidates.items():
+                if not candidate.get("is_active"):
+                    continue
+                if "LEFT JOIN radar_term_status s" in sql:
+                    analysis = self.analyses.get(key, {})
+                    if not self._eligible(key) or analysis.get("status") == "completed":
+                        continue
+                n += 1
             return [{"n": n}]
         if "FROM radar_runs ORDER BY" in sql:
             return self.runs[:1]
