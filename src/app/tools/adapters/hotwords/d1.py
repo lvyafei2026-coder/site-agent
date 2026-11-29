@@ -63,16 +63,7 @@ def _meta() -> dict[str, Any]:
     row = rows[0]
     meta = _json(row.get("metadata_json"), {})
     terms = radar_database.query("SELECT COUNT(*) AS n FROM radar_terms")
-    candidates = radar_database.query("""
-        SELECT COUNT(*) AS n
-        FROM radar_candidates c
-        LEFT JOIN radar_term_status s ON s.term_id = c.term_id
-        WHERE c.is_active = 1
-          AND COALESCE(s.status, 'new') = 'new'
-          AND COALESCE(s.is_favorite, 0) = 0
-          AND COALESCE(s.tag, '') = ''
-          AND s.rejected_at IS NULL
-    """)
+    candidates = radar_database.query("SELECT COUNT(*) AS n FROM radar_candidates WHERE is_active = 1")
     return {
         **meta,
         "runId": row.get("run_id"),
