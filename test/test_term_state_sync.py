@@ -175,3 +175,20 @@ def test_term_state_service_catches_reconcile_errors(monkeypatch):
     assert out == {
         "ok": False, "updated": 0, "changes": [], "error": "D1 unavailable"
     }
+
+
+def test_mark_does_not_update_manually_rejected_favorite(fake_radar):
+    fake_radar.add_term("rejected term")
+    fake_radar.set_status(
+        "rejected term", status="todo", is_favorite=1,
+        rejected_at="2026-11-28T00:00:00Z",
+        rejected_reason="manual reject", rejected_source="manual",
+    )
+
+    out = ss.mark(["rejected term"], "live")
+
+    assert out["updated"] == 0
+    status = fake_radar.statuses["rejected term"]
+    assert status["status"] == "todo"
+    assert status["is_favorite"] == 1
+    assert status["rejected_source"] == "manual"
