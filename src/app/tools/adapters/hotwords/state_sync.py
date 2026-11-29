@@ -79,8 +79,8 @@ def sync(rows: Optional[list[dict]] = None) -> dict:
     projected, changes = project(source, favorites)
     for change in changes:
         radar_database.execute(
-            "UPDATE radar_term_status SET status = ? WHERE term_id = ? AND is_favorite = 1 AND rejected_at IS NULL",
-            [change["to"], change["term_id"]],
+            "UPDATE radar_term_status SET status = ? WHERE term_id = ? AND is_favorite = 1 AND rejected_at IS NULL AND status = ?",
+            [change["to"], change["term_id"], change["from"]],
         )
     return {"ok": True, "updated": len(changes), "changes": changes}
 
@@ -104,8 +104,8 @@ def mark(terms: list[str], status: str) -> dict:
         if current in {CurationStatus.PARKED.value, CurationStatus.DONE.value, CurationStatus.IGNORED.value} or _RANK.get(status, 0) <= _RANK.get(current, -1):
             continue
         radar_database.execute(
-            "UPDATE radar_term_status SET status = ? WHERE term_id = ?",
-            [status, row[0]["term_id"]],
+            "UPDATE radar_term_status SET status = ? WHERE term_id = ? AND is_favorite = 1 AND rejected_at IS NULL AND status = ?",
+            [status, row[0]["term_id"], current],
         )
         changes.append({"term": row[0]["term"], "key": key, "from": current, "to": status})
     return {"ok": True, "updated": len(changes), "changes": changes}
