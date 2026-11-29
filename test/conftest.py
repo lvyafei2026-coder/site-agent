@@ -34,12 +34,7 @@ class FakeRuntime(PromotionOps):
         ]
 
     # ---- 读 ----
-    # 说明：生产里 HotwordsOps.hotwords 已不再委托给这里的同名方法（2026-11-12 去接口化：
-    # 改由 adapters/hotwords/wordlib 直读共享 KV）。但 FakeRuntime 作为 RuntimeService 的
-    # 测试替身，仍需提供 hotwords 数据桩——get_hotwords 工具经 tool_registry 走到
-    # self.ops.hotwords。真正的 KV 读写由 test_kv_hotwords.py + test_hotwords.py 经 fake_kv
-    # 夹具覆盖；热词线的 next_candidate / fetch_serp / fetch_trend / write_hotword_result
-    # 同样走真实 Ops + fake_kv，这里不另立桩。
+    # 通用工具使用内存替身；热词 D1 路径由 fake_radar 覆盖。
 
     def hotwords(self, status="doing", limit=40):
         self.counts["hotwords"] += 1
