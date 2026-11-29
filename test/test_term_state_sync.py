@@ -133,3 +133,45 @@ def test_sync_term_status_tool_is_registered():
     tool = tool_registry.get("sync_term_status")
     assert tool is not None
     assert tool.kind == "ledger"
+
+
+def test_term_state_service_catches_after_plan_errors(monkeypatch):
+    from src.app.services import term_state_service
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("D1 unavailable")
+
+    monkeypatch.setattr(term_state_service.state_sync, "mark", broken)
+    out = term_state_service.after_plan(["a term"])
+
+    assert out == {
+        "ok": False, "updated": 0, "changes": [], "error": "D1 unavailable"
+    }
+
+
+def test_term_state_service_catches_after_push_errors(monkeypatch):
+    from src.app.services import term_state_service
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("D1 unavailable")
+
+    monkeypatch.setattr(term_state_service.state_sync, "mark", broken)
+    out = term_state_service.after_push("a term")
+
+    assert out == {
+        "ok": False, "updated": 0, "changes": [], "error": "D1 unavailable"
+    }
+
+
+def test_term_state_service_catches_reconcile_errors(monkeypatch):
+    from src.app.services import term_state_service
+
+    def broken():
+        raise RuntimeError("D1 unavailable")
+
+    monkeypatch.setattr(term_state_service.state_sync, "sync", broken)
+    out = term_state_service.reconcile()
+
+    assert out == {
+        "ok": False, "updated": 0, "changes": [], "error": "D1 unavailable"
+    }
