@@ -35,7 +35,7 @@ WORK_TITLE_RX = re.compile(
 
 
 def serp_brief(data: dict[str, Any] | None) -> list[dict[str, str]]:
-    """只把前 6 名的域名 + 标题交给 AI；完整前 10 与竞争度由 KV 的 serp:v1: 提供。"""
+    """只把前 6 名的域名 + 标题交给 AI；完整前 10 与竞争度由 D1 的 serp_json 提供。"""
     items = (data or {}).get("items") or []
     if not items:
         comp = (data or {}).get("competition") or {}

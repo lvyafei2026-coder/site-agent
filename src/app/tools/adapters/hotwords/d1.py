@@ -63,7 +63,19 @@ def _meta() -> dict[str, Any]:
     row = rows[0]
     meta = _json(row.get("metadata_json"), {})
     terms = radar_database.query("SELECT COUNT(*) AS n FROM radar_terms")
-    candidates = radar_database.query("SELECT COUNT(*) AS n FROM radar_candidates WHERE is_active = 1")
+    candidates = radar_database.query("""
+        SELECT COUNT(*) AS n
+        FROM radar_candidates c
+        JOIN radar_terms t ON t.term_id = c.term_id
+        LEFT JOIN radar_term_status s ON s.term_id = t.term_id
+        LEFT JOIN radar_term_analyses a ON a.term_id = t.term_id
+        WHERE c.is_active = 1
+          AND COALESCE(s.status, 'new') = 'new'
+          AND COALESCE(s.is_favorite, 0) = 0
+          AND COALESCE(s.tag, '') = ''
+          AND s.rejected_at IS NULL
+          AND COALESCE(a.status, '') <> 'completed'
+    """)
     return {
         **meta,
         "runId": row.get("run_id"),
@@ -192,6 +204,39 @@ def candidate_by_term(term: str) -> dict[str, Any] | None:
     return _project(rows[0]) if rows else None
 
 
+def analysis_text(term: str) -> str:
+    key = term_key(term)
+    if not key:
+        return ""
+    rows = radar_database.query("""
+        SELECT a.result_json
+        FROM radar_term_analyses a
+        JOIN radar_terms t ON t.term_id = a.term_id
+        WHERE t.term_key = ? LIMIT 1
+    """, [key])
+    return str(rows[0].get("result_json") or "") if rows else ""
+
+
+def todo_rows(limit: int = 1000) -> list[dict[str, Any]]:
+    return radar_database.query("""
+        SELECT t.term_id, t.term_key, t.term, s.status, s.updated_at
+        FROM radar_term_status s
+        JOIN radar_terms t ON t.term_id = s.term_id
+        WHERE s.status = 'todo' AND s.is_favorite = 1 AND s.rejected_at IS NULL
+        ORDER BY s.updated_at ASC
+        LIMIT ?
+    """, [max(1, min(int(limit), 1000))])
+
+
+def todo_count() -> int:
+    rows = radar_database.query("""
+        SELECT COUNT(*) AS n
+        FROM radar_term_status
+        WHERE status = 'todo' AND is_favorite = 1 AND rejected_at IS NULL
+    """)
+    return int(rows[0].get("n") or 0) if rows else 0
+
+
 def read_examples() -> list[dict[str, str]]:
     rows = radar_database.query("""
         SELECT t.term, s.rejected_reason, s.rejected_source, s.rejected_at
@@ -247,7 +292,14 @@ def _set_verdict_status(term: str, verdict: str, reason: str) -> str:
             INSERT INTO radar_term_status (term_id, status, is_favorite)
             SELECT term_id, 'todo', 1 FROM radar_terms WHERE term_key = ?
             ON CONFLICT(term_id) DO UPDATE SET
-              status = 'todo', is_favorite = 1,
+              status = CASE
+                WHEN radar_term_status.rejected_source = 'manual'
+                  OR radar_term_status.status IN ('wip', 'live', 'parked', 'done', 'ignored')
+                THEN radar_term_status.status ELSE 'todo' END,
+              is_favorite = CASE
+                WHEN radar_term_status.rejected_source = 'manual'
+                  OR radar_term_status.status IN ('wip', 'live', 'parked', 'done', 'ignored')
+                THEN radar_term_status.is_favorite ELSE 1 END,
               rejected_at = CASE WHEN radar_term_status.rejected_source = 'manual'
                                  THEN radar_term_status.rejected_at ELSE NULL END,
               rejected_reason = CASE WHEN radar_term_status.rejected_source = 'manual'
@@ -271,22 +323,27 @@ def _set_verdict_status(term: str, verdict: str, reason: str) -> str:
                                      THEN radar_term_status.rejected_reason ELSE excluded.rejected_reason END,
               rejected_source = CASE WHEN radar_term_status.rejected_source = 'manual'
                                      THEN radar_term_status.rejected_source ELSE 'ai' END,
-              status = CASE WHEN radar_term_status.status IN ('new', 'watching', 'todo')
-                            THEN 'new' ELSE radar_term_status.status END,
-              is_favorite = CASE WHEN radar_term_status.status IN ('new', 'watching', 'todo')
-                                 THEN 0 ELSE radar_term_status.is_favorite END
+              status = CASE
+                WHEN radar_term_status.rejected_source = 'manual' THEN radar_term_status.status
+                WHEN radar_term_status.status IN ('new', 'watching', 'todo') THEN 'new'
+                ELSE radar_term_status.status END,
+              is_favorite = CASE
+                WHEN radar_term_status.rejected_source = 'manual' THEN radar_term_status.is_favorite
+                WHEN radar_term_status.status IN ('new', 'watching', 'todo') THEN 0
+                ELSE radar_term_status.is_favorite END
         """, [now, reason or "AI 判定不做", key])
         return "rejected"
     return ""
 
 
-def _write_analysis(term: str, text: str, verdict: str, model: str, prompt_version: str) -> None:
+def _write_analysis(term: str, text: str, verdict: str, model: str,
+                    prompt_version: str) -> None:
     now = _now()
     key = term_key(term)
     radar_database.execute("""
         INSERT INTO radar_term_analyses (
-          term_id, status, verdict, summary, result_json, model, prompt_version,
-          result_version, started_at, completed_at
+          term_id, status, verdict, summary, result_json, model,
+          prompt_version, result_version, started_at, completed_at
         )
         SELECT term_id, 'running', ?, ?, ?, ?, ?, 'v1', ?, NULL
         FROM radar_terms WHERE term_key = ?
@@ -297,12 +354,14 @@ def _write_analysis(term: str, text: str, verdict: str, model: str, prompt_versi
           result_version = excluded.result_version,
           started_at = excluded.started_at, completed_at = NULL,
           error_message = NULL
-    """, [verdict or None, text[:500], text, model or None, prompt_version or None, now, key])
+    """, [verdict or None, text[:500], text, model or None,
+          prompt_version or None, now, key])
 
 
 def write_result(term: str, text: str, hints: list[str] | None,
-                 verdict: str, reason: str = "", model: str = "", prompt_version: str = "") -> dict[str, Any]:
-    """正文、人工状态、分析状态写入同一 D1。"""
+                 verdict: str, reason: str = "", model: str = "",
+                 prompt_version: str = "") -> dict[str, Any]:
+    """正文、人工状态、分析状态与提示词版本写入同一 D1。"""
     key = term_key(term)
     if not key:
         raise ValueError("term required")

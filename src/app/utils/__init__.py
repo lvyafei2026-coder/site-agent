@@ -9,7 +9,6 @@
 
     hashing.py        跨进程稳定的幂等短哈希（abs(hash(...)) 重启就变，不能当幂等键）
     json_text.py      从自由文本里捞 JSON：剥 ```json 围栏、抽散文中的第一个对象
-    kv_shape.py       KV 键形状兜底读取（期望数组/对象，读歪了当空并 warn）
     llm_io.py         一次非流式补全调用：思考开关 + 空正文现场诊断
     logger.py         进程内单行 JSON 日志（Render / Cloudflare 按字段检索）
     source_errors.py  外部数据源整体不可用的异常契约

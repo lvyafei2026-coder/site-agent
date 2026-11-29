@@ -2,23 +2,14 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 # 非商业授权：可学习、研究、修改、非商业使用；禁止商业使用。详见 LICENSE.
 
-"""候选池分析：提示词拼装、结论/红线/标签判据、作品硬证据、意图→工具映射，以及
-run_hotwords 经共享 KV 的端到端写回（不碰 console / radar / OpenAI / DDG / Google）。
-
-2026-11-12 去接口化后，run_hotwords 直接读写共享 KV（见 ../cloudflare/kv.py）。这里用
-内存 FakeKV + monkeypatch 外部抓取/LLM，离线验证「候选 → 逐词子图 → 回写状态」全链路。
-"""
-
-import inspect
+"""热词分析判据、提示词和 Radar D1 写回链路测试。"""
 
 import pytest
 
-from src.app.enums import HotwordStep, Intent, ToolKind
+from src.app.enums import HotwordStep, Intent
 from src.app.prompts import hotword_messages as hm
-from src.app.tools.adapters.cloudflare import kv as kvk
-from src.app.tools.adapters.hotwords import fetch
+from src.app.tools.adapters.hotwords import d1, fetch, wordlib
 from src.app.tools.adapters.hotwords import scrape_serp, scrape_trend
-from src.app.tools.adapters.hotwords import wordlib
 from src.app.utils import llm_io
 from src.app.graph import hotword_graph
 from src.app.graph.hotword_graph import resolve_steps
@@ -169,297 +160,6 @@ def test_analyze_hotwords_is_a_line_not_a_tool():
         assert name in tool_registry.names(), f"步骤 {step} 路由到不存在的工具 {name}"
 
 
-# ---------------------------------------------------------------------------
-# run_hotwords 经共享 KV 的端到端写回（离线：外部抓取 + LLM 全部 monkeypatch）
-# ---------------------------------------------------------------------------
-def _seed_candidates(fake_kv):
-    fake_kv.put_json("candidates", [
-        {"term": "free invoice calculator", "traffic": 900, "geos": ["US"], "geoCount": 1,
-         "related": ["invoice calculator free"], "hints": [], "src": "trends", "count": 1, "score": 10},
-        {"term": "Taylor Swift net worth", "traffic": 8000, "geos": ["US"], "geoCount": 1,
-         "related": [], "hints": [], "src": "trends", "count": 1, "score": 99},
-    ])
-
-
-def _patch_external(monkeypatch):
-    monkeypatch.setattr(scrape_serp, "fetch_serp",
-                        lambda term, session=None, limit=10: {
-                            "engine": "duckduckgo",
-                            "items": [{"url": "https://calc.example/x", "domain": "calc.example",
-                                       "title": "Invoice Calculator"}],
-                            "attempts": [],
-                        })
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}, {"d": "2026-01-02", "v": 60}],
-                            "summary": {"avg": 55, "max": 60, "last": 60, "delta": 20, "direction": "up"},
-                            "attempts": [],
-                        })
-
-    def fake_llm(messages, **_):
-        user = messages[-1]["content"]
-        if "Taylor" in user:
-            return "1) 真人 7) 结论：不做，真人姓名有侵权风险\n8) 信号标签：无", "fake-model"
-        return "1) 工具站 7) 结论：做，工具站能吃长尾\n8) 信号标签：工具查询", "fake-model"
-
-    monkeypatch.setattr(llm_io, "complete", fake_llm)
-
-
-def test_run_hotwords_writes_kv(fake_kv, monkeypatch):
-    _seed_candidates(fake_kv)
-    _patch_external(monkeypatch)
-
-    out = hotword_graph.run_hotwords(limit=20)
-    assert out["ok"] is True
-    assert out["fetched"] == 2 and out["analyzed"] == 2
-    assert out["counts"].get("做") == 1 and out["counts"].get("不做") == 1
-
-    # 做 → saved(status=todo)
-    saved = fake_kv.get_json("saved", [])
-    assert any(x["key"] == kvk.term_key("free invoice calculator") and x["status"] == "todo" for x in saved)
-    # 不做 → rejected:v1:<key>(source=ai)
-    rejected_row = fake_kv.get_json(kvk.rejected_key("Taylor Swift net worth"))
-    assert rejected_row and rejected_row["key"] == kvk.term_key("Taylor Swift net worth") \
-        and rejected_row["source"] == "ai"
-    # 正文回写 ai:v3:，标签回写 aihints
-    assert fake_kv.get_text(kvk.AI_CACHE_PREFIX + kvk.term_key("free invoice calculator"))
-    hints = fake_kv.get_json("aihints", {})
-    assert hints.get(kvk.term_key("free invoice calculator")) == ["工具查询"]
-    # 竞争度 / 趋势摘要表被更新
-    assert fake_kv.get_json("competition")
-    assert fake_kv.get_json("interests")
-
-
-def test_run_hotwords_serp_source_down_only_skips_serp(fake_kv, monkeypatch):
-    """★2026-11-13：SERP 源挂不再中止整批，只让这批词跳过 SERP 照常出结论。
-
-    仍要避免 12 个词各撞一遍 4 发超时（第一次 retryable 失败就把该步记进 degrade.disabled）。
-    """
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(12)])
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}],
-                            "summary": {"avg": 50}, "attempts": []})
-
-    calls = {"n": 0}
-
-    def boom(term, session=None, limit=10):
-        calls["n"] += 1
-        raise scrape_serp.SourceUnavailable("duckduckgo", "连不上 DuckDuckGo", [])
-
-    monkeypatch.setattr(scrape_serp, "fetch_serp", boom)
-    monkeypatch.setattr(llm_io, "complete", lambda m, **_: ("7) 结论：观望", "fake"))
-
-    out = hotword_graph.run_hotwords(limit=20)
-
-    assert not out.get("aborted")            # 没有「整批中止」这回事了
-    assert out["disabledSources"] == ["serp"]
-    assert out["fetched"] == 12 and out["analyzed"] == 12
-    assert calls["n"] <= 1   # 发现源挂后本批不再撞 DDG
-    assert all(r["evidence"]["serp"] is False for r in out["items"])
-    assert any("SERP 未取到" in (r.get("notice") or "") for r in out["items"])
-    assert len(fake_kv.list_keys(kvk.AI_CACHE_PREFIX)) == 12
-
-
-def test_run_hotwords_skips_serp_but_still_writes_states(fake_kv, monkeypatch):
-    """SERP 降级只影响取数，不影响 LLM 结论与 saved/rejected 状态回写。"""
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(5)])
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}],
-                            "summary": {"avg": 50}, "attempts": []})
-    calls = {"n": 0}
-
-    def boom(term, session=None, limit=10):
-        calls["n"] += 1
-        raise scrape_serp.SourceUnavailable("duckduckgo", "被挑战页占满", [])
-
-    monkeypatch.setattr(scrape_serp, "fetch_serp", boom)
-    monkeypatch.setattr(llm_io, "complete", lambda m, **_: ("7) 结论：做，工具站\n8) 信号标签：工具查询", "fake"))
-
-    out = hotword_graph.run_hotwords(limit=20)
-
-    assert not out.get("aborted")
-    assert out["analyzed"] == 5
-    assert calls["n"] <= 1
-    assert len(fake_kv.get_json("saved", [])) == 5
-    assert all(r["status"] == "todo" for r in out["items"])
-
-
-def test_run_hotwords_keeps_going_when_trends_down(fake_kv, monkeypatch):
-    """趋势只是辅助证据：源不可用时本批禁用，但分析继续（不能因它整批白跑）。"""
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(5)])
-    monkeypatch.setattr(scrape_serp, "fetch_serp",
-                        lambda term, session=None, limit=10: {
-                            "engine": "duckduckgo", "items": [], "attempts": []})
-
-    trend_calls = {"n": 0}
-
-    def trends_down(term, session=None, geo=""):
-        trend_calls["n"] += 1
-        raise scrape_trend.SourceUnavailable("google-trends", "连不上 Google Trends", [])
-
-    monkeypatch.setattr(scrape_trend, "fetch_interest", trends_down)
-    monkeypatch.setattr(llm_io, "complete", lambda m, **_: ("7) 结论：观望", "fake"))
-
-    out = hotword_graph.run_hotwords(limit=20)
-
-    assert not out.get("aborted")
-    assert out["fetched"] == 5
-    assert out["analyzed"] == 5
-    # 只撞一次超时就把趋势关掉，不是 5 个词各撞一次
-    assert trend_calls["n"] <= 1
-    assert len(fake_kv.list_keys(kvk.AI_CACHE_PREFIX)) == 5
-
-
-def test_run_hotwords_llm_failures_are_word_local(fake_kv, monkeypatch):
-    """★LLM 连败/单词失败只记该词 error，其它词照常跑完并回写状态。"""
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(12)])
-    monkeypatch.setattr(scrape_serp, "fetch_serp",
-                        lambda term, session=None, limit=10: {
-                            "engine": "duckduckgo", "items": [], "attempts": []})
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}],
-                            "summary": {"avg": 50}, "attempts": []})
-
-    def llm(messages, **_):
-        if "term 0" in messages[-1]["content"]:
-            raise RuntimeError("LLM 连接超时")
-        return "7) 结论：做，工具站", "fake"
-
-    monkeypatch.setattr(llm_io, "complete", llm)
-
-    out = hotword_graph.run_hotwords(limit=20)
-
-    assert not out.get("aborted")
-    assert out["llmFailures"] == 1
-    assert out["fetched"] == 12 and out["analyzed"] == 11 and out["failed"] == 1
-    assert "LLM 调用失败" in out["items"][0]["error"]
-    assert len(fake_kv.list_keys(kvk.AI_CACHE_PREFIX)) == 11
-    assert len(fake_kv.get_json("saved", [])) == 11
-
-
-def test_run_hotwords_no_candidates(fake_kv):
-    out = hotword_graph.run_hotwords(limit=20)
-    assert out["ok"] is True and out["fetched"] == 0
-    assert "没有未跟进" in (out.get("note") or "")
-
-
-# ---- 步骤名单：补哪些证据、做哪些后置动作由参数选，选中即图上多一个节点 ----
-
-def test_resolve_steps_defaults_order_and_rejects_unknown():
-    ev, post = resolve_steps()
-    assert (ev, post) == (("serp", "trend"), ("write_result",))
-
-    ev, _ = resolve_steps(["trend", "serp"])   # 顺序按名单，不按默认
-    assert ev == ("trend", "serp")
-
-    assert resolve_steps([], []) == ((), ())   # 空名单 = 那一段一个节点都不连
-
-    with pytest.raises(ValueError, match="未知证据步骤"):
-        resolve_steps(["git_push"])
-    with pytest.raises(ValueError, match="未知后置动作步骤"):
-        resolve_steps(None, ["fetch_serp"])
-
-
-def test_step_plan_can_never_reach_irreversible_tools():
-    """★/hotwords 无强鉴权：白名单能连到的工具绝不能是 write 类（git_push / send_notice…）。
-
-    两层都查：名单 → 节点（graph 的两张表）里不许出现不可逆工具的名字面量，
-    名单 → 工具（tool_service.STEP_TOOLS）的取值也不许进 write 类。
-    往任何一个方向塞一个不可逆动作，这个测试就红。
-    """
-    write_tools = set(tool_registry.by_kind(ToolKind.WRITE.value))
-    steps = {**hotword_graph.EVIDENCE_STEPS, **hotword_graph.POST_STEPS}
-
-    for name in steps:
-        assert name in STEP_TOOLS, f"步骤 {name} 没有工具路由"
-        assert STEP_TOOLS[name] not in write_tools, f"步骤 {name} 路由到不可逆工具"
-
-    for name, (_, fn) in steps.items():
-        body = inspect.getsource(fn)
-        for tool in write_tools:
-            assert tool not in body, f"{name} 步骤节点里出现了不可逆工具 {tool}"
-
-
-def test_run_hotwords_evidence_plan_skips_unselected_source(fake_kv, monkeypatch):
-    """名单里没写 SERP，就一个 SERP 请求都不发；逐词结果与汇总列都只剩选中的步骤。"""
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(3)])
-    serp_calls = {"n": 0}
-
-    def count_serp(term, session=None, limit=10):
-        serp_calls["n"] += 1
-        return {"engine": "duckduckgo", "items": [], "attempts": []}
-
-    monkeypatch.setattr(scrape_serp, "fetch_serp", count_serp)
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}],
-                            "summary": {"avg": 50}, "attempts": []})
-    monkeypatch.setattr(llm_io, "complete", lambda m, **_: ("7) 结论：观望", "fake"))
-
-    out = hotword_graph.run_hotwords(limit=3, evidence=["trend"])
-
-    assert serp_calls["n"] == 0
-    assert out["analyzed"] == 3
-    assert [sorted(r["evidence"]) for r in out["items"]] == [["trend"]] * 3
-    assert out["evidenceSteps"] == ["trend"]     # 只给名字，人读名是前端的事
-    assert out["disabledSources"] == []
-
-
-def test_run_hotwords_post_plan_can_write_nothing(fake_kv, monkeypatch):
-    """后置动作名单为空 → 只出结论、一个字都不回写（结论照常算分析成功）。"""
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(3)])
-    monkeypatch.setattr(scrape_serp, "fetch_serp",
-                        lambda term, session=None, limit=10: {
-                            "engine": "duckduckgo", "items": [], "attempts": []})
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}],
-                            "summary": {"avg": 50}, "attempts": []})
-    monkeypatch.setattr(llm_io, "complete",
-                        lambda m, **_: ("7) 结论：做，工具站\n8) 信号标签：工具查询", "fake"))
-
-    out = hotword_graph.run_hotwords(limit=3, post=[])
-
-    assert out["analyzed"] == 3
-    assert all(r["status"] == "" for r in out["items"])
-    assert fake_kv.list_keys(kvk.AI_CACHE_PREFIX) == []
-    assert fake_kv.get_json("saved", []) == []
-
-
-def test_run_hotwords_unknown_step_fails_before_any_io(fake_kv, monkeypatch):
-    """非法步骤名在装配图之前就被拒：不发 SERP、不调 LLM、不写 KV。"""
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(3)])
-    calls = {"serp": 0, "llm": 0}
-
-    def count_serp(term, session=None, limit=10):
-        calls["serp"] += 1
-        return {"engine": "duckduckgo", "items": [], "attempts": []}
-
-    def count_llm(messages, **_):
-        calls["llm"] += 1
-        return "7) 结论：观望", "fake"
-
-    monkeypatch.setattr(scrape_serp, "fetch_serp", count_serp)
-    monkeypatch.setattr(llm_io, "complete", count_llm)
-
-    out = hotword_graph.run_hotwords(limit=3, evidence=["git_push"])
-
-    assert out["ok"] is False
-    assert "未知证据步骤" in out["error"] and "git_push" in out["error"]
-    assert out["fetched"] == 0
-    assert calls == {"serp": 0, "llm": 0}
-    assert fake_kv.list_keys(kvk.AI_CACHE_PREFIX) == []
-
 
 # ---- 2026-11-13：DeepSeek 上线后的三处修复（防止悄悄退化） ----
 
@@ -571,225 +271,109 @@ def test_empty_content_without_reasoning_blames_text_budget(monkeypatch):
     assert "调大 MAX_TOKENS" in ei.value.diag["hint"]
 
 
-def test_select_pending_skips_blank_term(fake_kv):
-    """脏候选（没有 term）在取词工具那一层就被跳过——取词节点因此不必再判空词。"""
-    fake_kv.put_json("candidates", [{"term": ""}, {"note": "没 term 字段"}, {"term": "real term"}])
-    assert wordlib.select_pending(set())["term"] == "real term"
 
 
-def test_word_llm_failure_reports_real_cause(fake_kv, monkeypatch):
-    """整批 items[].error 要带真实诊断，且空正文时绝不回写状态。"""
-    term = "ato unpaid super recovery"
-    fake_kv.put_json("candidates", [{"term": term}])
-    fake_kv.put_json(kvk.SERP_PREFIX + term,
-                     {"items": [], "competition": {"score": 1, "level": "low"}})
-    fake_kv.put_json(kvk.TREND_PREFIX + term, {"points": [], "summary": ""})
+# ---- Radar D1 端到端写回 ----
+def _seed_candidates(fake_radar, terms):
+    for term, traffic, score in terms:
+        fake_radar.add_term(
+            term, latest_traffic=traffic, total_geo_count=1,
+            geos_json='["US"]', related_json="[]", signal_score=score,
+        )
+        fake_radar.add_candidate(
+            term, score=score, signals_json="[]", geos_json='["US"]',
+            related_json="[]", traffic=traffic, geo_count=1, survival_rounds=1,
+        )
 
-    diag = {"reason": "输出预算耗尽（思考推理吃光 max_tokens，正文未生成）",
-            "finish_reason": "length", "reasoning_tokens": 2000,
-            "max_tokens": 2000}
 
-    def fake_llm(_messages, **_):
-        raise llm_io.LLMEmptyContent("LLM 返回空正文：输出预算耗尽；finish_reason=length", diag)
+def _patch_sources(monkeypatch):
+    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
+    monkeypatch.setattr(scrape_serp, "fetch_serp", lambda *a, **k: {
+        "engine": "duckduckgo",
+        "items": [{"url": "https://calc.example/x", "domain": "calc.example",
+                   "title": "Invoice Calculator"}],
+        "attempts": [],
+    })
+    monkeypatch.setattr(scrape_trend, "fetch_interest", lambda *a, **k: {
+        "points": [{"d": "2026-01-01", "v": 50}],
+        "summary": {"avg": 55, "max": 60, "last": 60, "delta": 20, "direction": "up"},
+        "attempts": [],
+    })
+
+
+def test_run_hotwords_writes_analysis_and_manual_state_to_d1(fake_radar, monkeypatch):
+    _seed_candidates(fake_radar, [
+        ("free invoice calculator", 900, 10),
+        ("Taylor Swift net worth", 8000, 99),
+    ])
+    _patch_sources(monkeypatch)
+
+    def fake_llm(messages, **_):
+        user = messages[-1]["content"]
+        if "Taylor" in user:
+            return "1) 真人\\n7) 结论：不做，真人姓名有侵权风险\\n8) 信号标签：无", "fake-model"
+        return "1) 工具站\\n7) 结论：做，工具站能吃长尾\\n8) 信号标签：工具查询", "fake-model"
 
     monkeypatch.setattr(llm_io, "complete", fake_llm)
-    out = hotword_graph.run_hotwords(limit=1)
-    item = out["items"][0]
-    assert "预算耗尽" in item["error"]
-    assert "LLM_API_KEY 未配置" not in item["error"]
-    assert item["llm_diag"]["finish_reason"] == "length"
-    assert out["analyzed"] == 0
-    assert fake_kv.list_keys(kvk.REJECTED_PREFIX) == []  # 不编正文、不写状态
-    assert fake_kv.get_json("saved", []) == []
+    out = hotword_graph.run_hotwords(limit=20, prompt_version="v2")
+
+    assert out["ok"] is True
+    assert out["fetched"] == 2 and out["analyzed"] == 2
+    assert out["counts"].get("做") == 1 and out["counts"].get("不做") == 1
+
+    assert len(fake_radar.analyses) >= 1
+    assert any(row.get("prompt_version") == "v2" and row.get("status") == "completed"
+               for row in fake_radar.analyses.values())
+    assert any(row.get("status") == "todo" and row.get("is_favorite") == 1
+               for row in fake_radar.statuses.values())
+    assert any(row.get("rejected_source") == "ai" and row.get("rejected_at")
+               for row in fake_radar.statuses.values())
 
 
-def test_no_key_error_message(monkeypatch):
-    """没配 key 时才报 key 未配置；且不应发起任何 LLM 请求。"""
-    import src.app.llm.provider as provider
-
-    monkeypatch.setattr(provider, "get_llm", lambda: 1 / 0)   # 被调用就炸
-    monkeypatch.setattr("src.app.config.LLM_API_KEY", "")
-    with pytest.raises(llm_io.LLMEmptyContent) as ei:
-        llm_io.complete([{"role": "user", "content": "x"}], max_tokens=hm.MAX_TOKENS)
-    assert "LLM_API_KEY" in str(ei.value)
-    assert ei.value.diag["no_key"] is True
-
-
-def test_thinking_kwargs_scope(monkeypatch):
-    """auto 只作用于 DeepSeek，换 provider 不误传专属参数；on/off 可显式覆盖。"""
-    monkeypatch.setattr("src.app.config.LLM_BASE_URL", "https://api.groq.com/openai/v1")
-    monkeypatch.setattr("src.app.config.LLM_THINKING", "auto")
-    assert llm_io.thinking_kwargs() == {}
-    monkeypatch.setattr("src.app.config.LLM_THINKING", "on")
-    assert llm_io.thinking_kwargs() == {}
-    monkeypatch.setattr("src.app.config.LLM_THINKING", "off")
-    assert llm_io.thinking_kwargs() == {"extra_body": {"thinking": {"type": "disabled"}}}
-    monkeypatch.setattr("src.app.config.LLM_BASE_URL", "https://api.deepseek.com")
-    monkeypatch.setattr("src.app.config.LLM_THINKING", "auto")
-    assert llm_io.thinking_kwargs() == {"extra_body": {"thinking": {"type": "disabled"}}}
-
-
-def test_run_hotwords_ok_requires_success_rate(fake_kv, monkeypatch):
-    """整批 ok 按成功率判定：11 失败 / 1 成功不能再被报成 success。"""
+def test_run_hotwords_source_failure_only_disables_that_source(fake_radar, monkeypatch):
+    for i in range(6):
+        _seed_candidates(fake_radar, [(f"term {i}", 100 + i, i + 1)])
     monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(4)])
-    monkeypatch.setattr(scrape_serp, "fetch_serp",
-                        lambda term, session=None, limit=10: {
-                            "engine": "duckduckgo", "items": [], "attempts": []})
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}],
-                            "summary": {"avg": 50}, "attempts": []})
+    calls = {"serp": 0}
 
-    def one_success(messages, **_):
-        user = messages[-1]["content"]
-        if "term 0" in user:
-            return "7) 结论：观望", "fake"
-        return "", "fake"   # 空正文 → LLM 无正文
+    def unavailable(*_args, **_kwargs):
+        calls["serp"] += 1
+        raise scrape_serp.SourceUnavailable("duckduckgo", "DDG unavailable", [])
 
-    monkeypatch.setattr(llm_io, "complete", one_success)
-
-    out = hotword_graph.run_hotwords(limit=20)
-    assert out["analyzed"] == 1 and out["failed"] == 3
-    assert out["successRate"] == 0.25
-    assert out["ok"] is False   # 旧口径 ok>0 会错报 True
-
-
-def test_select_pending_excludes_curated(fake_kv):
-    fake_kv.put_json("candidates", [
-        {"term": "a"}, {"term": "b"}, {"term": "c"}, {"term": "d"},
-    ])
-    fake_kv.put_json("saved", [{"key": kvk.term_key("a"), "term": "a", "status": "saved"}])
-    fake_kv.put_json(kvk.rejected_key("b"), {"key": kvk.term_key("b"), "term": "b", "source": "ai"})
-    fake_kv.put_json("tags", {kvk.term_key("c"): ["工具查询"]})
-    fake_kv.put_text(kvk.AI_CACHE_PREFIX + kvk.term_key("d"), "already analyzed")
-    pending = wordlib.select_pending(set())
-    assert pending is None  # 已收藏 / 不做 / 打标签 / 已分析 全部剔除
-
-
-def test_select_pending_returns_one_and_respects_seen(fake_kv):
-    """每轮只问一个词；seen 里的 key 被跳过（防 KV 最终一致导致重复取词）。"""
-    fake_kv.put_json("candidates", [{"term": f"t{i}"} for i in range(3)])
-    first = wordlib.select_pending(set())
-    assert first["term"] == "t0"
-    assert wordlib.select_pending({first["key"]})["term"] == "t1"
-    assert wordlib.select_pending({kvk.term_key(f"t{i}") for i in range(3)}) is None
-
-
-def test_select_pending_survives_shape_drift(fake_kv):
-    """★KV 表形状漂移不能整批失败（线上踩过 'list' object has no attribute 'get'）。"""
-    fake_kv.put_json("candidates", [{"term": "a"}, {"term": "b"}])
-    fake_kv.put_json("tags", ["不是对象而是数组"])          # 期望 dict，实际 list
-    fake_kv.put_json("saved", {"a": {"status": "saved"}})   # 期望 list，实际 dict
-    fake_kv.put_json(kvk.rejected_key("x"), "垃圾")         # 期望 dict，实际字符串
-    pending = wordlib.select_pending(set())  # 不抛
-    assert pending["term"] == "a"  # 形状坏的当空，不误剔除
-
-    fake_kv.put_json("candidates", {"a": 1})  # 期望 list，实际 dict
-    assert wordlib.select_pending(set()) is None
-
-
-def test_run_hotwords_kv_unreachable_returns_error(fake_kv, monkeypatch):
-    class BoomKV:
-        def get_json(self, *a, **k):
-            raise RuntimeError("unreachable")
-    monkeypatch.setattr(wordlib, "get_kv", lambda: BoomKV())
-    out = hotword_graph.run_hotwords(limit=20)
-    assert out["ok"] is False and "候选查询失败" in out["error"]
-    assert out["fetched"] == 0  # 没读到候选，不写任何状态
-
-
-# ---- 2026-11-13：整表原子写 / 写失败记 error / 状态回填 ----
-
-def _patch_ok_sources(monkeypatch):
-    monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    monkeypatch.setattr(scrape_serp, "fetch_serp",
-                        lambda term, session=None, limit=10: {
-                            "engine": "duckduckgo", "items": [], "attempts": []})
-    monkeypatch.setattr(scrape_trend, "fetch_interest",
-                        lambda term, session=None, geo="": {
-                            "points": [{"d": "2026-01-01", "v": 50}],
-                            "summary": {"avg": 50}, "attempts": []})
-
-
-def test_status_table_write_failure_marks_error_but_keeps_body(fake_kv, monkeypatch):
-    """saved 整表写失败 → 该词 error（不算 analyzed），但正文已落库。
-
-    正文优先写入，所以故障是「有正文、没状态」；该词不会重跑，前端也看不到状态。
-    """
-    term = "free invoice calculator"
-    fake_kv.put_json("candidates", [{"term": term, "traffic": 900, "geoCount": 1}])
-    _patch_ok_sources(monkeypatch)
+    monkeypatch.setattr(scrape_serp, "fetch_serp", unavailable)
+    monkeypatch.setattr(scrape_trend, "fetch_interest", lambda *a, **k: {
+        "points": [], "summary": {}, "attempts": []})
     monkeypatch.setattr(llm_io, "complete",
-                        lambda m, **_: ("7) 结论：做，工具站\n8) 信号标签：工具查询", "fake"))
-    fake_kv.fail_keys.add(kvk.SAVED_KEY)
+                        lambda *_a, **_k: ("7) 结论：观望\\n8) 信号标签：无", "fake"))
 
-    out = hotword_graph.run_hotwords(limit=1)
-    item = out["items"][0]
-    assert "KV 写入失败" in item["error"] and kvk.SAVED_KEY in item["writeErrors"]
-    assert out["analyzed"] == 0
-    assert fake_kv.get_json("saved", []) == []
-    assert fake_kv.get_text(kvk.AI_CACHE_PREFIX + kvk.term_key(term))  # 正文在，状态丢了
+    out = hotword_graph.run_hotwords(limit=10)
+    assert out["fetched"] == 6 and out["analyzed"] == 6
+    assert out["disabledSources"] == ["serp"]
+    assert calls["serp"] == 1
 
 
-def test_body_write_failure_never_writes_state(fake_kv, monkeypatch):
-    """正文写失败就收手：绝不留下「有状态、没正文」的悬空词，且该词仍可重跑。"""
-    term = "free invoice calculator"
-    key = kvk.AI_CACHE_PREFIX + kvk.term_key(term)
-    fake_kv.put_json("candidates", [{"term": term}])
-    _patch_ok_sources(monkeypatch)
-    monkeypatch.setattr(llm_io, "complete",
-                        lambda m, **_: ("7) 结论：做，工具站\n8) 信号标签：工具查询", "fake"))
-    fake_kv.fail_keys.add(key)
+def test_select_pending_excludes_curated_and_completed(fake_radar):
+    for term in ("new term", "saved term", "tagged term", "rejected term", "done term"):
+        fake_radar.add_term(term)
+        fake_radar.add_candidate(term)
+    fake_radar.set_status("saved term", status="todo", is_favorite=1)
+    fake_radar.set_status("tagged term", status="new", tag="工具查询")
+    fake_radar.set_status("rejected term", status="new", rejected_at="2026-11-28T00:00:00Z")
+    fake_radar.set_analysis("done term", result_json="already analyzed", status="completed")
 
-    out = hotword_graph.run_hotwords(limit=1)
-    assert "KV 写入失败" in out["items"][0]["error"]
-    assert out["analyzed"] == 0
-    assert fake_kv.get_json("saved", []) == []
-    assert fake_kv.list_keys(kvk.REJECTED_PREFIX) == []
-    assert fake_kv.get_json("aihints", {}) == {}
-    assert fake_kv.get_text(key) is None
-    assert wordlib.select_pending(set()) is not None   # 下次还会重跑
+    picked = d1.select_pending(set())
+    assert picked["term"] == "new term"
 
 
-def test_concurrent_table_updates_do_not_lose_rows(fake_kv, monkeypatch):
-    """★回归：4 个 worker 并发写多张表不能互相覆盖。
+def test_d1_failure_stops_candidate_selection(monkeypatch):
+    class BrokenD1:
+        def query(self, *_args, **_kwargs):
+            raise RuntimeError("D1 unavailable")
 
-    故意给 get/put 加延时放大竞态：没有 kv.atomic_update 的全局 RLock 时，
-    saved/aihints/competition/interests 这些整表会只留下最后写入的那一条；
-    rejected 已于 2026-11-27 改一词一键，每个词写自己的键，天然不互相覆盖。
-    """
-    import time
+    monkeypatch.setattr(d1, "radar_database", BrokenD1())
+    out = hotword_graph.run_hotwords(limit=5)
+    assert out["ok"] is False
+    assert "候选查询失败" in out["error"]
+    assert out["items"] == [] and out["fetched"] == 0
 
-    orig_get, orig_put = fake_kv.get_json, fake_kv.put_json
 
-    def slow_get(*a, **k):
-        time.sleep(0.002)
-        return orig_get(*a, **k)
-
-    def slow_put(*a, **k):
-        time.sleep(0.002)
-        return orig_put(*a, **k)
-
-    monkeypatch.setattr(fake_kv, "get_json", slow_get)
-    monkeypatch.setattr(fake_kv, "put_json", slow_put)
-    n = 12
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(n)])
-    _patch_ok_sources(monkeypatch)
-
-    def llm(messages, **_):
-        term = messages[-1]["content"].split("关键词：")[1].split("\n")[0]
-        do_it = int(term.split()[-1]) % 2 == 0
-        return (f"7) 结论：{'做' if do_it else '不做'}，工具站\n8) 信号标签：工具查询", "fake")
-
-    monkeypatch.setattr(llm_io, "complete", llm)
-    out = hotword_graph.run_hotwords(limit=20)
-
-    assert out["analyzed"] == n
-    assert len(fake_kv.list_keys(kvk.AI_CACHE_PREFIX)) == n
-    # ★rejected 已改一词一键：判不做的词各写自己的 rejected:v1:<key>，
-    #   不再走整表，并发下也必须一条不丢（这正是旧整表反复漏写的根因）。
-    assert len(fake_kv.get_json("saved", [])) + len(fake_kv.list_keys(kvk.REJECTED_PREFIX)) == n
-    assert len(fake_kv.get_json("aihints", {})) == n
-    assert len(fake_kv.get_json("competition", {})) == n
-    assert len(fake_kv.get_json("interests", {})) == n

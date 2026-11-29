@@ -27,7 +27,7 @@ def _capture(monkeypatch):
     return written
 
 
-def test_plan_saves_planned_rows_and_renders_report(monkeypatch):
+def test_plan_saves_planned_rows_and_renders_report(monkeypatch, fake_radar):
     """结构化输出 → 入选词按顺序写 planned 行，报告由代码渲染并与台账一致。"""
     written = _capture(monkeypatch)
     monkeypatch.setattr(planning_mod, "complete_json", _json({
@@ -217,34 +217,26 @@ def test_intent_from_analysis_empty_when_no_section():
     assert intent_from_analysis(None) == ""
 
 
-def test_term_intent_failopen_without_kv(monkeypatch):
-    """KV 未配置 / 读取异常时留空，不抛错、不阻塞排产报告。"""
-    class Off:
-        configured = False
-        def get_text(self, key):
-            raise AssertionError("未配置时不应发起读取")
-    monkeypatch.setattr(planning_mod, "get_kv", lambda: Off())
+def test_term_intent_failopen_when_d1_unavailable(monkeypatch):
+    """D1 读取异常时只留空可选列，不阻塞排产报告。"""
+    monkeypatch.setattr(planning_mod.d1, "analysis_text", lambda _term: "")
     assert term_intent("medicare") == ""
 
-    class Broken:
-        configured = True
-        def get_text(self, key):
-            raise RuntimeError("KV down")
-    monkeypatch.setattr(planning_mod, "get_kv", lambda: Broken())
+    def broken(_term):
+        raise RuntimeError("D1 down")
+    monkeypatch.setattr(planning_mod.d1, "analysis_text", broken)
     assert term_intent("medicare") == ""
 
 
-def test_term_intent_reads_analysis_from_kv(monkeypatch):
-    """按 term_key 拼 key 读 ai:v3 分析稿并抽词义节。"""
+def test_term_intent_reads_analysis_from_d1(monkeypatch):
+    """分析正文从 radar_term_analyses 读取，再抽取词义节。"""
     seen = []
-    class KV:
-        configured = True
-        def get_text(self, key):
-            seen.append(key)
-            return "1) 词义与意图：医保资格查询\n2) 结论：做"
-    monkeypatch.setattr(planning_mod, "get_kv", lambda: KV())
+    def read(term):
+        seen.append(term)
+        return "1) 词义与意图：医保资格查询\n2) 结论：做"
+    monkeypatch.setattr(planning_mod.d1, "analysis_text", read)
     assert term_intent(" Medicare ") == "医保资格查询"
-    assert seen == ["ai:v3:medicare"]
+    assert seen == [" Medicare "]
 
 
 def test_render_report_shows_intent_column(monkeypatch):
@@ -261,7 +253,7 @@ def test_render_report_shows_intent_column(monkeypatch):
             "is-market-open-today.toolara.dev | 无匹配站点 | — |") in out
 
 
-def test_plan_ignores_model_written_report(monkeypatch):
+def test_plan_ignores_model_written_report(monkeypatch, fake_radar):
     """模型自带 report 与 items 分叉时，报告以结构化数据为准，不采信自带正文。"""
     _capture(monkeypatch)
     monkeypatch.setattr(planning_mod, "complete_json", _json({

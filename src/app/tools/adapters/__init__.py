@@ -10,7 +10,7 @@
   cloudflare/    厂商层：一个 CloudflareClient + 三个端口实现（D1 database、
                  agent 私有状态 keyvalue、SQL 契约 sql）。换厂商只动这个包。
                  ledger / promotion 两个域只用它（纯台账，无外部系统）。
-  hotwords/      词条业务：候选快照与整理口径、SERP / Trends 取数、判据、LLM、KV 写账本。
+  hotwords/      词条业务：候选快照与整理口径、SERP / Trends 取数、判据、LLM、D1 写账本。
                  消费方 tools/hotwords_tools.py + 热词线（graph / nodes 直接 import 叶子）。
   metrics/       运营效果：Search Console 的曝光 / 排名取数（站内点击聚在 cloudflare/database）。
                  消费方 tools/metrics_tools.py。
@@ -26,13 +26,10 @@
   包名跟 tools/ 的域同名，一个 <Domain>Ops 只 import cloudflare 与自己同名的包；
   跨包引用一出现，「改一个外部系统只动一个包」就失效（守卫测试拦的就是这个）。
 
-关于 KV（只有一处实现）：
-  cloudflare/kv.py 是全项目**唯一的 KV 操作模块**，里面有两个门面指向
-  同一个 KV 命名空间（KV_NAMESPACE_ID）：
-    CloudflareKV = 共享业务表（saved / rejected / ai:v3: 等），fail-open（读失败
-      返回默认值并留痕），带进程锁 + atomic_update + 键名契约。
-    WorkersKV = agent 私有状态标记（键带 `agent:` 前缀），fail-fast（出错抛异常）。
-  wordlib / writeback 是业务读写逻辑，都经由这两个门面落 KV。
+关于 KV：
+  cloudflare/kv.py 只保留 WorkersKV，用于 Agent 私有 `agent:` 运行标记，fail-fast。
+  热词、候选、人工状态、分析正文、SERP / Trends 证据全部通过 cloudflare/database.py
+  读写 Radar D1，不存在共享 KV 业务表、整表读改写或 KV fallback。
 
 子包按需 import，这里不做再导出——避免任一适配器被用到时把所有包全拉起来。
 """

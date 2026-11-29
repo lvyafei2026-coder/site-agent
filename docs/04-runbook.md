@@ -58,8 +58,8 @@ curl -s -X POST localhost:10000/run \
 | `FLEET_DOMAIN` | 否 | 站群主域，默认 `toolara.dev`；子站 host / radar / 邮箱都从它派生 |
 | `SITES_FILE` | 否 | 站点清单路径，默认 `config/sites.json` |
 | `AGENT_STATE_DIR` | 否 | 本地仓库副本根目录，默认 `data/`；生产 `/data` |
-| `CF_ACCOUNT_ID` / `CF_API_TOKEN` / `D1_DATABASE_ID` | 是 | D1 读写 |
-| `KV_NAMESPACE_ID` | 是 | Workers KV（★候选池分析必须）：与 radar / console 共用同一个 RADAR_KV 命名空间，键与 console/radar 对齐（`ai:v3:` / `serp:v1:` / `trend:v1:` / `saved` / `rejected` 等），agent 经 Cloudflare KV REST API 直读直写，不调它们的 App 接口 |
+| `CF_ACCOUNT_ID` / `CF_API_TOKEN` / `D1_DATABASE_ID` / `RADAR_DB_ID` | 是 | D1 读写；`D1_DATABASE_ID` 是 Agent 台账库，`RADAR_DB_ID` 是与 Radar / Console 共用的热词业务库 |
+| `KV_NAMESPACE_ID` | 是 | Agent 自有运行标记 KV，仅使用 `agent:` 前缀；热词、候选、人工状态、分析正文与证据全部使用 `RADAR_DB_ID` |
 | `GITHUB_TOKEN` / `GH_ORG` | 是 | 仓库 clone / push / check run |
 | `GSC_SA_JSON` / `GSC_PROPERTY` | 否 | 有则读 GSC，无则返回空列表 |
 | `DEVTO_API_KEY` | 否 | 无则发布工具返回 `blocked` |
@@ -81,21 +81,21 @@ API 的 `LLM_MODEL` 要写 **`openai/gpt-4o-mini`**（vendor/model）——以�
 |---|---|---|
 | `FLEET_DOMAIN` | `toolara.dev` | 站群主域；子站 host、radar 地址、邮箱全由它派生 |
 | `GH_ORG` | `lvyafei2026-coder` | GitHub 用户名（token 属于哪个账号就填哪个） |
-| `D1_DATABASE_ID` | `07a8858a-b269-4680-9059-b336ccf6fc4b` | tool-proxy / site-console 共用的那个 D1（CLICKS 库）；agent 的 7 张 `agent_*` 表也建在它上面 |
-| `KV_NAMESPACE_ID` | `3cb9c51a017748319ae9924b08ded64c` | 就是 RADAR_KV；agent 与 radar / console 共用同一个 namespace，键也对齐（`ai:v3:` / `serp:v1:` / `trend:v1:` / `saved` / `rejected` 等），agent 经 Cloudflare KV REST API 直读直写 |
+| `D1_DATABASE_ID` | `07a8858a-b269-4680-9059-b336ccf6fc4b` | Agent 台账库（`agent_*` 表） |
+| `RADAR_DB_ID` | `3ee65aec-e671-41ce-9d09-249cf5a59a1a` | Radar / Console / Agent 共用的 `radar-db`，保存词库、候选、人工状态、分析正文与 SERP / Trends 结果 |
+| `KV_NAMESPACE_ID` | `3cb9c51a017748319ae9924b08ded64c` | Agent 运行标记 KV，仅供 `agent:` 前缀下的短期状态 |
 | `ADMIN_EMAIL` / `CONTACT_EMAIL` | `hello@toolara.dev` | 域名邮箱；`CONTACT_EMAIL` 缺省也是 `hello@<FLEET_DOMAIN>` |
 
 找值位置：
 
 - **D1 id**：Cloudflare Dashboard → Storage & Databases → D1 → `web-clicks-analytics` → Settings → Database ID
-- **KV id**：Cloudflare Dashboard → Storage & Databases → Workers KV → namespace `RADAR_KV`
+- **Agent KV id**：Cloudflare Dashboard → Storage & Databases → Workers KV → Agent 运行标记 namespace
 - **域名邮箱**：Cloudflare Email Routing 里配置的 `hello@toolara.dev`
 
 其余全是凭据，只进 Render 的 Environment，**不写进文档、不提交仓库**：
 `CF_ACCOUNT_ID` / `CF_API_TOKEN` / `KV_NAMESPACE_ID` / `GITHUB_TOKEN` /
 `LLM_API_KEY` / `RESEND_API_KEY` / `DEVTO_API_KEY` / `GSC_SA_JSON`。
-（`RADAR_USER` / `RADAR_PASS` / `CONSOLE_PASS` / `CONSOLE_HQR` 已随去接口化删除——
-本服务不再调 radar / console 的任何接口，只直读直写共享 KV。）
+（`RADAR_USER` / `RADAR_PASS` / `CONSOLE_PASS` / `CONSOLE_HQR` 已随去接口化删除。热词数据通过 `RADAR_DB_ID` 读写 D1，不再调用 Radar / Console App 接口。）
 
 ### 2.2 LangSmith 追踪（怎么看每轮跑了什么）
 
@@ -135,10 +135,10 @@ API 的 `LLM_MODEL` 要写 **`openai/gpt-4o-mini`**（vendor/model）——以�
 | 节点级 | classify_intent / run_processing / validate_result / build_output | LangGraph 自动打点 |
 | 工具级 | `tool:<工具名>`（25 个 RuntimeTool）：真实入参、统一返回体，`ok=False` 标红 | `tools/registry.py` 注入的 `trace_tool` |
 | 整轮级 | `site-agent:hotword-run`：fetched / analyzed / failed / successRate / 降级提示 | `@observed` 装饰在 `graph/hotword_graph.py:run_hotwords` |
-| 取词 IO | `tool:kv.next-candidate`：每轮问 tool 要一个词、看到底取到了谁 | `@observed` 装饰在 `nodes/hotword_nodes.py` 的取词函数 |
-| 判例 IO | `tool:kv.read-examples`：人工判例只读一次 | `@observed` 装饰在 `_load_examples` |
+| 取词 IO | `tool:select_pending`：每轮从 D1 候选池取一个词 | `@observed` 装饰在 `nodes/hotword_nodes.py` 的取词函数 |
+| 判例 IO | `tool:read_examples`：人工判例从 D1 只读一次 | `@observed` 装饰在 `_load_examples` |
 | 逐词级 | `site-agent:hotword:<词>`：verdict / status / serp / trend / error（失败标红） | `@observed` 装饰在 `services/hotword_service.py:_analyze_one` |
-| 逐词内 IO | `tool:serp` / `tool:trend` / `tool:kv.write`：抓取出入参、缓存命中、尝试明细、每个 KV 键写入成败 | `@observed` 装饰在 `hotword_fetch` / `_write_result` |
+| 逐词内 IO | `tool:serp` / `tool:trend` / `tool:write_hotword_result`：正文、分析状态与人工状态写入 D1 的结果 | `@observed` 装饰在 `hotword_fetch` / `_write_result` |
 | LLM 级 | 实际发送的 messages、返回 JSON、token 数与延迟 | `llm/provider.py` 的 `wrap_openai` |
 
 **整轮是一棵树，不是一堆散根**（2026-11-13 修）：
@@ -147,14 +147,14 @@ API 的 `LLM_MODEL` 要写 **`openai/gpt-4o-mini`**（vendor/model）——以�
 site-agent:hotword-run                       ← 根 span（POST /hotwords 触发）
 └─ LangGraph                                 ← 图级 span（一次 invoke 一条）
    ├─ fetch_one                              ← 节点 span
-   │  ├─ tool:kv.read-examples               ← 判例，整轮只读一次
-   │  └─ tool:kv.next-candidate              ← 每轮问 tool 取一个词
+   │  ├─ tool:read_examples                    ← 判例，整轮只读一次
+   │  └─ tool:select_pending                   ← 每轮从 D1 取一个词
    └─ analyze_one                            ← 节点 span（逐词回环，每词一遍）
       └─ site-agent:hotword:<词>             ← 逐词 span
          ├─ tool:serp      → SERP 前 10、竞争度、是否命中缓存、4 发尝试明细
          ├─ tool:trend     → 趋势点数/摘要、是否命中缓存
          ├─ ChatOpenAI     → 完整 messages 与返回
-         └─ tool:kv.write  → 写了哪些键、每个键 ok 与否、正文预览、失败清单
+         └─ tool:write_hotword_result → 写入哪些 D1 表、是否成功、正文预览与失败清单
 ```
 
 候选池分析是编排不是工具，走独立入口 `POST /hotwords`，直接返回热词图的结果，不套主图 state。
@@ -164,13 +164,13 @@ span 天然挂在当前节点 run 下，所以代码里没有 `parent=`、没有
 `thread_id`/`word_id`。历史上并发 worker 需要显式传父（线程不继承 contextvars），
 2026-11-20 改成串行后那套链路已全部删除。
 
-**工具可见性**（2026-11-13）：以前只有 `wrap_openai` 自动打点，SERP / Trends / KV 读写在
+**工具可见性**（2026-11-13）：以前只有 `wrap_openai` 自动打点，SERP / Trends / D1 读写在
 Smith 上完全看不见，页面只显示「SERP 源不可用，本轮已跳过 SERP」这类结果文字，无法判断
 到底调用过没有、卡在哪一步。现在每个工具调用都是一条 `run_type=tool` 的 span：
 - 源级故障（`SourceUnavailable`）会让 `tool:serp` / `tool:trend` **标红并带完整 traceback**，
   业务侧照常降级；后续词走「本轮已跳过」分支时也会留一条 `skipped` span，不会凭空消失。
-- `tool:kv.write` 的 Outputs 里逐个列出 `ai:v3:` / `aihints` / `saved` / `rejected` 的
-  key 与 `ok`，排查「正文写了、状态没写」不用再翻日志。
+- `tool:write_hotword_result` 的 Outputs 会列出 `radar_term_analyses` 与 `radar_term_status` 的
+  写入结果，排查正文与人工状态是否一致不必再翻日志。
 - 25 个 RuntimeTool 连 Input 校验失败（参数缺失/类型错）也有 span 并标红，因为追踪包在
   `RuntimeTool.run` 最外层；tracer 由 `registry.py` **注入**，`base.py` 仍是纯叶子模块。
 - 出入参统一经过 `compact_io` 裁剪：单字符串最多 4000 字符、单容器最多 60 项、最多
@@ -278,19 +278,11 @@ env 改 `MEMORY_BACKEND=sqlite`、`DATABASE_URL=sqlite:////data/agent.sqlite`、
 
 ### 6.1 热词逐词写入（2026-11-19）
 
-- 热词由独立循环图（`nodes/hotword_nodes.py`）**每轮问 tool 要一个词、取到就分析、再问还有没有**，串行推进（原 4 worker 并发已于
-  2026-11-19 改为 StateGraph 条件边回环）。`saved` / `rejected` / `aihints` / `competition` /
-  `interests` 这 5 张**整表**的「读 → 改 → 写 → 校验返回值」统一走
-  `adapters/cloudflare/kv.py:atomic_update()` 的一把进程级 `threading.RLock`，不会互相覆盖。
-  ★只保证单进程：Cloudflare KV 无 CAS 且最终一致，多实例 / console 人工同时写仍可能
-  丢更新，靠下面的 error 标记 + 人工排查兜底。
-- 每次 `put_text` / `put_json` 都检查返回值，失败写进 `items[].error` + `writeErrors`，
-  该词**不算 analyzed**。正文写失败时直接收手，绝不写状态（不制造「有状态、没正文」）。
-- 正文已落库但状态整表没写上的词，`select_pending` 会因「已有正文」永久剔除它——
-  既不重跑、前端也看不到状态。这是 KV 写失败的低概率残留，**没有自动修复**：
-  处理方式是从正文第 7/8 节反推结论后手工补写，或先删掉该词的 `ai:v3:` 键让它重跑。
-  （原 `POST /backfill` 端点因为没有任何调用方，已于 2026-11-20 删除；需要时从 git 历史
-  `git show 9b88289:src/app/services/backfill_service.py` 取回实现改成一次性脚本。）
+- 热词由独立循环图（`nodes/hotword_nodes.py`）每轮从 `radar_candidates` 取一个词，串行分析。
+- 分析正文、摘要、模型与 prompt 版本写入 `radar_term_analyses`；SERP / Trends 证据也写入同一行。
+- 结论、收藏、跟进、不做标记与信号覆盖写入 `radar_term_status`。这些状态按 `term_id` 关联全量词库，不随候选退出而删除。
+- 写入失败会让该词分析标记为 failed，并在后续选择中允许重试；已完成分析和人工整理词不会再次进入待分析队列。
+- Radar D1 是业务数据唯一真源。不回填旧 KV 词库、分析缓存或人工状态。
 
 ## 7. 安全
 
@@ -298,6 +290,6 @@ env 改 `MEMORY_BACKEND=sqlite`、`DATABASE_URL=sqlite:////data/agent.sqlite`、
    不要裸奔公网（console 侧已过 Basic Auth 再转发，直连 agent 没有这层）。
 2. **写工具不可逆**：`git_push` / `publish_devto_article` 只能由请求 `tools` 显式触发，
    调用方自己承担后果；不要把 `tools` 的来源接到不可信输入上。
-3. **凭据最小化**：`GITHUB_TOKEN` 只给内容读写，`CF_API_TOKEN` 只给 D1 / KV 所需权限。
+3. **凭据最小化**：`GITHUB_TOKEN` 只给内容读写，`CF_API_TOKEN` 只给 Agent 台账 D1、Radar D1 与 Agent 运行标记 KV 所需权限。
 4. **本地副本会被重置**：`ensure_repo` 对已存在仓库执行 `fetch` + `reset --hard`，
    手工改动会被清掉，调试请另起目录。

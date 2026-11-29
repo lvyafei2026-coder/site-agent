@@ -16,7 +16,7 @@
      走代理、以及另一个云端出口都实测拿到真结果；Render singapore 出口则 4 发全部
      ConnectTimeout。为此 PLAN 覆盖 4 个不同域名（DNS 各给一组不同 IP），并加两层换出口：
      SERP_HTTPS_PROXY（部署侧自备代理，只作用于 SERP），以及直连全挂时自动走公共
-     Reader 中转（SERP_FALLBACK_READER=0 可关）。两者都不影响 KV REST / LLM / GitHub。
+     Reader 中转（SERP_FALLBACK_READER=0 可关）。两者都不影响 Agent 运行标记 KV / LLM / GitHub。
 
 纯函数（parse_ddg / domain_of / decode_uddg / score_competition / serp_verdict）不碰网络。
 fetch_serp 是网络层，走 requests.Session 保持跨请求 Cookie。
@@ -44,7 +44,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 BASE_HEADERS = {"User-Agent": UA}
 
 # 可选：只给 SERP 换出口（Render 等云端出口连不上 DDG 时在部署侧填）。
-# 不用 HTTPS_PROXY 是为了不影响同一进程里的 KV REST / LLM / GitHub 等出站调用。
+# 不用 HTTPS_PROXY 是为了不影响同一进程里的 D1 REST / Agent 标记 KV / LLM / GitHub 等出站调用。
 # 留空时 requests 仍按默认行为读进程环境，行为与改动前一致。
 SERP_HTTPS_PROXY = os.environ.get("SERP_HTTPS_PROXY", "").strip()
 
@@ -67,7 +67,7 @@ def _ep_www(q: str) -> str:
 
 # ★4 发打 4 个不同 host（DNS 轮询各给一组不同 IP）：某个子域被污染 / 某段出口 IP 被拦时，
 #  其余路径仍有机会。2026-11-13 本机实测四条路径都返回结构一致、parse_ddg 可直接消费的
-#  10 条真结果。engine 只保留两种旧值，写进 KV 的 serp:v1: 口径不变。
+#  10 条真结果。engine 只保留两种值，结果写入 radar_term_analyses.serp_json。
 #  host 字段只用于失败诊断（到底哪些域名连不上），不参与抓取。
 PLAN = [
     {"engine": SerpEngine.DUCKDUCKGO.value,       "host": "html.duckduckgo.com", "ep": _ep_html, "wait": 0},

@@ -175,7 +175,7 @@ class HotwordLoopState(TypedDict, total=False):
 
     与 WorkflowState 的差别只在内容：这条线的「编排」就是图的连线，所以 state 里带
     本轮名单（evidence / post，由 graph/hotword_graph.py 解析校验）、降级状态和逐词通道。
-    KV 句柄不进 state：工具自己取 get_kv()，两条线一致。
+    D1 句柄不进 state：热词适配器直接使用 radar_database。
     """
 
     # ——入口参数（initial_hotword_state 注入，节点只读）——
@@ -187,7 +187,7 @@ class HotwordLoopState(TypedDict, total=False):
     post: tuple[str, ...]            # 本轮 LLM 之后的后置动作步骤名
 
     # ——节点间流转——
-    seen: set[str]                   # 本轮已取过的 key（防 KV 最终一致导致重复取词）
+    seen: set[str]                   # 本轮已取过的 key（防 本轮 seen 集合防止重复取词）
     examples_loaded: bool            # 人工判例是否已读（只读一次）
     examples: list[dict[str, str]]
     has_more: bool                   # fetch_one 本轮是否取到词（False → 条件边收尾）

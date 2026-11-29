@@ -32,7 +32,7 @@ from langsmith.run_trees import RunTree
 
 from src.app.config import settings
 from src.app.enums import TraceName
-from src.app.tools.adapters.cloudflare import kv as kvk
+from src.app.tools.adapters.hotwords import d1
 from src.app.tools.adapters.hotwords import fetch
 from src.app.tools.adapters.hotwords import scrape_serp, scrape_trend
 from src.app.tools.adapters.hotwords import wordlib
@@ -61,10 +61,12 @@ def traced_runs(monkeypatch):
     utils.get_env_var.cache_clear()
 
 
-def _seed(fake_kv, monkeypatch, count=6, llm=None):
+def _seed(fake_radar, monkeypatch, count=6, llm=None):
     """离线铺候选词：SERP / Trends / LLM 全部替身，不碰任何外部服务。"""
     monkeypatch.setattr(fetch, "SERP_GAP_SEC", 0)
-    fake_kv.put_json("candidates", [{"term": f"term {i}"} for i in range(count)])
+    for i in range(count):
+        fake_radar.add_term(f"term {i}")
+        fake_radar.add_candidate(f"term {i}")
     monkeypatch.setattr(scrape_serp, "fetch_serp",
                         lambda term, session=None, limit=10: {
                             "engine": "duckduckgo", "items": [], "attempts": []})
@@ -107,7 +109,7 @@ def _word(run: RunTree) -> dict:
     return outputs.get("word") or {}
 
 
-def test_batch_tree_is_nested_under_graph_root(fake_kv, monkeypatch, traced_runs):
+def test_batch_tree_is_nested_under_graph_root(fake_radar, monkeypatch, traced_runs):
     """一条根展开看完 6 个词：run 挂外层根、每词一条 collect_word 在 run 下、LLM 在对应词的 llm_analyze 下。"""
     seen_in_llm: list[tuple[str, str]] = []
 
@@ -118,7 +120,7 @@ def test_batch_tree_is_nested_under_graph_root(fake_kv, monkeypatch, traced_runs
         _fake_openai_call(term)
         return "7) 结论：观望，等长尾\n8) 信号标签：工具查询", "fake"
 
-    _seed(fake_kv, monkeypatch, count=6, llm=llm)
+    _seed(fake_radar, monkeypatch, count=6, llm=llm)
 
     with ls_trace("site-agent:analyze_hotwords") as root:
         out = hotword_graph.run_hotwords(limit=6)
@@ -146,7 +148,7 @@ def test_batch_tree_is_nested_under_graph_root(fake_kv, monkeypatch, traced_runs
     assert run_helpers.get_current_run_tree() is None
 
 
-def test_word_failure_is_recorded_without_breaking_others(fake_kv, monkeypatch,
+def test_word_failure_is_recorded_without_breaking_others(fake_radar, monkeypatch,
                                                           traced_runs):
     """某词 LLM 抛异常：该词的 llm_analyze run 里带真因，其余词照常完成且在同一棵树下。"""
     def llm(messages, **_):
@@ -155,7 +157,7 @@ def test_word_failure_is_recorded_without_breaking_others(fake_kv, monkeypatch,
             raise RuntimeError("LLM 连接超时")
         return "7) 结论：观望，等长尾\n8) 信号标签：工具查询", "fake"
 
-    _seed(fake_kv, monkeypatch, count=5, llm=llm)
+    _seed(fake_radar, monkeypatch, count=5, llm=llm)
 
     with ls_trace("site-agent:analyze_hotwords") as root:
         out = hotword_graph.run_hotwords(limit=5)
@@ -172,7 +174,7 @@ def test_word_failure_is_recorded_without_breaking_others(fake_kv, monkeypatch,
     assert run.outputs["analyzed"] == 4
 
 
-def test_batch_nests_under_real_langgraph_node(fake_kv, monkeypatch, traced_runs):
+def test_batch_nests_under_real_langgraph_node(fake_radar, monkeypatch, traced_runs):
     """真实 LangGraph 节点里调用（不是手工造的根）：run span 要挂在节点 run 下。"""
     from typing import TypedDict
 
@@ -181,7 +183,7 @@ def test_batch_nests_under_real_langgraph_node(fake_kv, monkeypatch, traced_runs
     from langgraph.graph import END, START, StateGraph
 
     monkeypatch.setattr(LangChainTracer, "_persist_run_single", lambda self, run: None)
-    _seed(fake_kv, monkeypatch, count=3)
+    _seed(fake_radar, monkeypatch, count=3)
 
     node_run_ids: list[str] = []
 
@@ -216,12 +218,12 @@ def test_batch_nests_under_real_langgraph_node(fake_kv, monkeypatch, traced_runs
 
 
 def test_early_return_still_has_batch_span_and_link(monkeypatch, traced_runs):
-    """KV 读挂了提前返回：run span 照样记录 error，返回照样带根 run 回链。"""
-    class BoomKV:
-        def get_json(self, *a, **k):
-            raise RuntimeError("unreachable")
+    """D1 读取失败提前返回：run span 照样记录 error，返回照样带根 run 回链。"""
+    class BoomD1:
+        def query(self, *a, **k):
+            raise RuntimeError("D1 unreachable")
 
-    monkeypatch.setattr(wordlib, "get_kv", lambda: BoomKV())
+    monkeypatch.setattr(d1, "radar_database", BoomD1())
     with ls_trace("site-agent:analyze_hotwords") as root:
         out = hotword_graph.run_hotwords(limit=5)
 
@@ -232,11 +234,11 @@ def test_early_return_still_has_batch_span_and_link(monkeypatch, traced_runs):
     assert run.outputs["error"].startswith("候选查询失败")
 
 
-def test_tracing_off_has_no_spans_and_plain_result(fake_kv, monkeypatch):
+def test_tracing_off_has_no_spans_and_plain_result(fake_radar, monkeypatch):
     """关闭追踪时零开销：正常出结果，不生成 traceRun，也不 import langsmith 运行时。"""
     monkeypatch.setattr(settings, "langsmith_tracing", False)
     monkeypatch.setattr(settings, "langsmith_api_key", "")
-    _seed(fake_kv, monkeypatch, count=3)
+    _seed(fake_radar, monkeypatch, count=3)
 
     out = hotword_graph.run_hotwords(limit=3)
     assert out["analyzed"] == 3
@@ -247,13 +249,13 @@ def test_tracing_off_has_no_spans_and_plain_result(fake_kv, monkeypatch):
 # ---------------------------------------------------------------------------
 # 工具可见性：热词线与常规线共用 registry 的 30 个 RuntimeTool，都要看得到出入参
 # ---------------------------------------------------------------------------
-def test_run_tool_spans_capture_serp_trend_writes(fake_kv, monkeypatch, traced_runs):
+def test_run_tool_spans_capture_serp_trend_writes(fake_radar, monkeypatch, traced_runs):
     """每词三条 tool span + 每轮一次取词 + 判例读一次，各自嵌在调用它的步骤节点下。"""
     def llm(messages, **_):
         _fake_openai_call("x")
         return "7) 结论：不做，影视作品\n8) 信号标签：工具查询", "fake"
 
-    _seed(fake_kv, monkeypatch, count=3, llm=llm)
+    _seed(fake_radar, monkeypatch, count=3, llm=llm)
     with ls_trace("site-agent:analyze_hotwords") as root:
         out = hotword_graph.run_hotwords(limit=3)
 
@@ -291,9 +293,7 @@ def test_run_tool_spans_capture_serp_trend_writes(fake_kv, monkeypatch, traced_r
     body = serp.outputs["result"]
     assert body["fromCache"] is False
     assert "itemCount" in body and "competition" in body
-    serp_keys = {w["key"] for w in body["writes"]}
-    assert any(k.startswith(kvk.SERP_PREFIX) for k in serp_keys)
-    assert kvk.COMPETITION_KEY in serp_keys
+    assert body["writes"][0]["kind"] == "serp_json"
     assert all(w["ok"] for w in body["writes"])
     # 适配器 note 的诊断属于这次工具调用，不漂到外层步骤节点 run
     assert serp.outputs["engine"] == "duckduckgo"
@@ -310,8 +310,8 @@ def test_run_tool_spans_capture_serp_trend_writes(fake_kv, monkeypatch, traced_r
     wbody = kvwrite.outputs["result"]
     assert wbody["textChars"] > 0 and wbody["textPreview"]
     assert wbody["status"] == "rejected"
-    assert kvk.AI_CACHE_PREFIX + kvk.term_key("term 0") in {
-        w["key"] for w in wbody["writes"]}
+    assert {w["kind"] for w in wbody["writes"]} == {
+        "radar_term_analyses", "radar_term_status"}
     assert wbody["writeErrors"] == []
 
     llms = [r for r in traced_runs if r.name == "ChatOpenAI"]
@@ -321,11 +321,11 @@ def test_run_tool_spans_capture_serp_trend_writes(fake_kv, monkeypatch, traced_r
     assert out["analyzed"] == 3
 
 
-def test_source_down_marks_tool_spans_red_and_batch_continues(fake_kv, monkeypatch,
+def test_source_down_marks_tool_spans_red_and_batch_continues(fake_radar, monkeypatch,
                                                              traced_runs):
     """源整体挂掉：只撞一次，span 标红带真因且 retryable=True；后续词跳过取数
     （没有工具调用就不伪造 span，词结果里留 notice + evidence=False），整轮不中止。"""
-    _seed(fake_kv, monkeypatch, count=8)
+    _seed(fake_radar, monkeypatch, count=8)
 
     def serp_boom(term, session=None, limit=10):
         raise SourceUnavailable("duckduckgo", "连不上 DuckDuckGo 出口", [])
@@ -360,26 +360,32 @@ def test_source_down_marks_tool_spans_red_and_batch_continues(fake_kv, monkeypat
     assert out["analyzed"] == 8 and out["failed"] == 0
 
 
-def test_kv_write_failure_is_visible_on_tool_span(fake_kv, monkeypatch, traced_runs):
-    """正文写失败：tool:write_hotword_result 上直接看到失败的 key 与「已收手不写状态」。"""
-    _seed(fake_kv, monkeypatch, count=1)
-    failed_key = kvk.AI_CACHE_PREFIX + "term 0"
-    fake_kv.fail_keys.add(failed_key)
+def test_d1_write_failure_is_visible_on_tool_span(fake_radar, monkeypatch, traced_runs):
+    """正文写失败：tool:write_hotword_result 直接显示 D1 错误，人工状态不写。"""
+    _seed(fake_radar, monkeypatch, count=1)
+    original_execute = fake_radar.execute
+    def fail_analysis(sql, params=None):
+        if "INSERT INTO radar_term_analyses" in sql and "result_json" in sql:
+            raise RuntimeError("D1 write failed")
+        return original_execute(sql, params)
+    monkeypatch.setattr(fake_radar, "execute", fail_analysis)
 
     with ls_trace("site-agent:analyze_hotwords"):
         out = hotword_graph.run_hotwords(limit=1)
 
     span = next(r for r in traced_runs if r.name == "tool:write_hotword_result")
     body = span.outputs["result"]
-    assert body["stoppedAfterTextFailure"] is True
-    assert failed_key in body["writeErrors"]
-    assert any(w["key"] == failed_key and w["ok"] is False for w in body["writes"])
-    assert out["failed"] == 1 and out["items"][0]["writeErrors"] == [failed_key]
-    assert fake_kv.get_json("saved", []) == [] and fake_kv.get_json("rejected", []) == []
+    assert body["stoppedAfterTextFailure"] is False
+    assert body["writeErrors"] == ["D1 write failed"]
+    assert out["failed"] == 1 and out["items"][0]["writeErrors"] == ["D1 write failed"]
+    assert fake_radar.statuses == {}
 
 
-def test_runtime_tools_emit_tool_spans_with_io(fake, traced_runs):
+def test_runtime_tools_emit_tool_spans_with_io(fake, fake_radar, traced_runs):
     """30 个 RuntimeTool 统一打点：成功带返回体，Input 校验失败要让 span 标红。"""
+    for i in range(2):
+        fake_radar.add_term(f"term {i}")
+        fake_radar.add_candidate(f"term {i}")
     ok = tool_registry.run("get_hotwords", limit=5)
     bad = tool_registry.run("get_flag")       # key 必填，故意不传
 

@@ -3,7 +3,7 @@
 toolara.dev 站群的运营 Agent：一句运营请求跑完一轮
 **判意图 → 抽字段 → 调工具取事实 → 校验 → 出报告**，需要时把结论写进 D1 台账。 
 
-Python 3.11+ / LangGraph / FastAPI，部署在 Render，外部系统只有 Cloudflare D1/KV、
+Python 3.11+ / LangGraph / FastAPI，部署在 Render，外部系统包括 Cloudflare D1（热词业务与 Agent 台账）和 KV（Agent 自身状态标记）、
 GitHub、radar、GSC、Reddit / Dev.to、Resend 与一个 OpenAI 兼容 LLM。
 
 ## 当前形态
@@ -65,7 +65,7 @@ curl -s -X POST localhost:10000/hotwords -H 'Content-Type: application/json' \
 它返回热词图自己的结果（`ok / fetched / analyzed / failed / successRate / items / traceRun`），
 不套主图 state——它本就不是主图节点。
 
-候选池分析跑完后，待开发（`saved/todo` 且带 `ai:v3:` 方案正文）的词走第三条线建页：
+候选池分析跑完后，待开发（`radar_term_status.status = 'todo'`）的词走第三条线建页：
 
 ```bash
 curl -s -X POST localhost:10000/page -H 'Content-Type: application/json' \
@@ -79,16 +79,16 @@ curl -s -X POST localhost:10000/page -H 'Content-Type: application/json' \
 sitemap → 推 GitHub 触发 Cloudflare 自动部署（成功即落 `agent_pages` 台账）→ 线上验活。
 归不进任何已有站的词报错说明要走「建新站」（尚未实现）。
 
-候选池分析链路：直读三方共用的共享 KV（radar 写入的候选池 + console 整理的
-`saved`/`rejected`/`tags`）→ 补 SERP 竞争度与 30 天趋势（读缓存，缺失现抓并写回）
-→ 外部 LLM 出 8 小节站点方案 → 直写 KV（`ai:v3:` 正文 / `aihints` 信号 / `rejected`
-不做 / `saved` 待开发）。实现按层归位：`graph/hotword_graph.py`（图装配 + 运行入口）→
+候选池分析链路：从 radar-db 读取 `radar_candidates` 与 `radar_terms`，结合
+`radar_term_status` 的收藏、跟进和人工排除状态 → 从 `radar_term_analyses` 读取新鲜
+SERP / Trends 缓存，过期时现抓并写回 → 外部 LLM 生成分析正文 → 将正文、模型、提示词版本、
+SERP / 趋势结果写入 `radar_term_analyses`，将跟进、排除和信号覆盖写入 `radar_term_status`。实现按层归位：`graph/hotword_graph.py`（图装配 + 运行入口）→
 `nodes/hotword_nodes.py`（每轮问 tool 取一词 → 分析 → 再问还有吗）→
 `services/hotword_service.py`（单词分析）
 → `tools/adapters/terms/`（取数、判据、LLM、写账本叶子）。统一入口是 `src.app.graph` 包。
 
 热词循环就是一张固定流程的图：`START → fetch_one（问 tool 要一个词）→ analyze_one →
-should_continue ─┬→ fetch_one（还有词）└→ END（没有 / 达上限）`。每轮真去 KV 问一个词，
+should_continue ─┬→ fetch_one（还有词）└→ END（没有 / 达上限）`。每轮真去 D1 问一个词，
 处理完再问「还有吗」，串行推进——没有快照队列、没有 Python 层的 while/for。
 
 ## 目录
@@ -124,7 +124,7 @@ migrations/0001_agent_tables.sql  D1 台账表
 **脚手架**：本项目由 [`langgraph-init-cli`](https://pypi.org/project/langgraph-init-cli/)
 **0.1.5** 的 `production` 模板生成（`langgraph-init site-agent --template production`）。
 生成后删掉了模板的 `storage/`、`evaluation/`、`versioning_service.py` 与 4 个 demo 工具，
-换成 D1/KV 持久化与 25 个业务工具。逐项差异和“别重复生成”的原因见
+换成 D1 台账、Radar D1 热词存储、少量 Agent KV 状态标记与业务工具。逐项差异和“别重复生成”的原因见
 [docs/10-structure.md §1](docs/10-structure.md#1-脚手架来源)。
 
 ## 关键约束
