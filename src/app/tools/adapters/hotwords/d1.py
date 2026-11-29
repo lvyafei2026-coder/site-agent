@@ -292,7 +292,14 @@ def _set_verdict_status(term: str, verdict: str, reason: str) -> str:
             INSERT INTO radar_term_status (term_id, status, is_favorite)
             SELECT term_id, 'todo', 1 FROM radar_terms WHERE term_key = ?
             ON CONFLICT(term_id) DO UPDATE SET
-              status = 'todo', is_favorite = 1,
+              status = CASE
+                WHEN radar_term_status.rejected_source = 'manual'
+                  OR radar_term_status.status IN ('wip', 'live', 'parked', 'done', 'ignored')
+                THEN radar_term_status.status ELSE 'todo' END,
+              is_favorite = CASE
+                WHEN radar_term_status.rejected_source = 'manual'
+                  OR radar_term_status.status IN ('wip', 'live', 'parked', 'done', 'ignored')
+                THEN radar_term_status.is_favorite ELSE 1 END,
               rejected_at = CASE WHEN radar_term_status.rejected_source = 'manual'
                                  THEN radar_term_status.rejected_at ELSE NULL END,
               rejected_reason = CASE WHEN radar_term_status.rejected_source = 'manual'
@@ -316,10 +323,14 @@ def _set_verdict_status(term: str, verdict: str, reason: str) -> str:
                                      THEN radar_term_status.rejected_reason ELSE excluded.rejected_reason END,
               rejected_source = CASE WHEN radar_term_status.rejected_source = 'manual'
                                      THEN radar_term_status.rejected_source ELSE 'ai' END,
-              status = CASE WHEN radar_term_status.status IN ('new', 'watching', 'todo')
-                            THEN 'new' ELSE radar_term_status.status END,
-              is_favorite = CASE WHEN radar_term_status.status IN ('new', 'watching', 'todo')
-                                 THEN 0 ELSE radar_term_status.is_favorite END
+              status = CASE
+                WHEN radar_term_status.rejected_source = 'manual' THEN radar_term_status.status
+                WHEN radar_term_status.status IN ('new', 'watching', 'todo') THEN 'new'
+                ELSE radar_term_status.status END,
+              is_favorite = CASE
+                WHEN radar_term_status.rejected_source = 'manual' THEN radar_term_status.is_favorite
+                WHEN radar_term_status.status IN ('new', 'watching', 'todo') THEN 0
+                ELSE radar_term_status.is_favorite END
         """, [now, reason or "AI 判定不做", key])
         return "rejected"
     return ""
