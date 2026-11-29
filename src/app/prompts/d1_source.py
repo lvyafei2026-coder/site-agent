@@ -41,8 +41,8 @@ def _http_fetch(account_id: str, api_token: str, database_id: str) -> dict[str, 
     headers = {"Authorization": f"Bearer {api_token}", "Content-Type": "application/json"}
     out: dict[str, list[dict[str, Any]]] = {}
     for key, sql in (
-        ("prompts", "SELECT task, version, content FROM prompts_config"),
-        ("defaults", "SELECT task, version FROM prompt_defaults_config"),
+        ("prompts", "SELECT task, version, content FROM radar_prompts_config"),
+        ("defaults", "SELECT task, version FROM radar_prompt_defaults_config"),
     ):
         resp = requests.post(url, headers=headers, json={"sql": sql, "params": []}, timeout=10)
         resp.raise_for_status()
@@ -50,7 +50,10 @@ def _http_fetch(account_id: str, api_token: str, database_id: str) -> dict[str, 
         if not body.get("success"):
             raise RuntimeError(f"D1 提示词查询失败({key}): {body.get('errors')}")
         result = body.get("result") or []
-        out[key] = (result[0].get("results") or []) if result else []
+        if not result or not result[0].get("success", True):
+            detail = result[0].get("errors") or result[0].get("error") if result else body.get("errors")
+            raise RuntimeError(f"D1 提示词查询失败({key}): {detail}")
+        out[key] = result[0].get("results") or []
     return out
 
 
