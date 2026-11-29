@@ -9,7 +9,7 @@
     GET  /hotwords/status  热词线最近一轮的进度（给 /agent 页 3 秒轮询）
     POST /analyze          按词名重新分析一条热词（同步，一次一个词）
     POST /page             建页子图（取词 → 归类 → 渲染 → 推送 → 验活）
-    GET  /health           状态与进程内计数
+    GET  /pages            已上线页面清单（Agent 自身 D1）\n    GET  /health           状态与进程内计数
     GET  /llm-quota        DeepSeek 余额与用量
 
 入口层只做 HTTP 绑定：请求模型 → graph 层的 run_*()。不构造 state、不驱动图、
