@@ -43,9 +43,9 @@ def test_candidate_snapshot_and_meta_exclude_curated_terms(fake_radar):
     after = d1.snapshot(status="doing")
     assert after["items"] == []
     assert after["meta"]["candCount"] == 0
-    meta_sql = next(sql for sql, _ in fake_radar.queries if "FROM radar_candidates c" in sql)
-    assert "COALESCE(s.status, 'new') = 'new'" in meta_sql
-    assert "s.rejected_at IS NULL" in meta_sql
+    snapshot_sql = next(sql for sql, _ in fake_radar.queries if "FROM radar_terms t" in sql and "LEFT JOIN radar_candidates c" in sql)
+    assert "COALESCE(s.status, 'new') = 'new'" in snapshot_sql
+    assert "s.rejected_at IS NULL" in snapshot_sql
 
 
 def test_write_result_persists_prompt_version_and_analysis(fake_radar):
