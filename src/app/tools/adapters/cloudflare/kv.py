@@ -11,11 +11,12 @@
 from __future__ import annotations
 
 import json
-import os
 import urllib.parse
 from typing import Any
 
 import requests
+
+from src.app.config import CF_ACCOUNT_ID, CF_API_TOKEN, KV_NAMESPACE_ID
 
 
 class WorkersKV:
@@ -29,9 +30,9 @@ class WorkersKV:
     @classmethod
     def from_env(cls) -> "WorkersKV":
         return cls(
-            account_id=os.environ.get("CF_ACCOUNT_ID", ""),
-            namespace_id=os.environ.get("KV_NAMESPACE_ID", ""),
-            api_token=os.environ.get("CF_API_TOKEN", ""),
+            account_id=CF_ACCOUNT_ID,
+            namespace_id=KV_NAMESPACE_ID,
+            api_token=CF_API_TOKEN,
         )
 
     @property
