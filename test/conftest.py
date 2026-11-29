@@ -266,7 +266,7 @@ class FakeRadarDB:
             key = term_key(params[0])
             term = self.terms.get(key)
             status = self.statuses.get(key)
-            if term and status and status.get("is_favorite"):
+            if term and status and status.get("is_favorite") and not status.get("rejected_at"):
                 return [{"term": term["term"], "status": status.get("status"),
                          "term_id": term["term_id"]}]
             return []
