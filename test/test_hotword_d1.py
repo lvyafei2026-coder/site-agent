@@ -76,3 +76,48 @@ def test_mark_analysis_failed_updates_d1(fake_radar):
     assert "UPDATE radar_term_analyses" in sql
     assert params[0] == "network error"
     assert fake_radar.analyses["ai cake"]["status"] == "failed"
+
+
+def test_ai_verdict_preserves_manual_rejection_and_status(fake_radar):
+    fake_radar.add_term("manual rejection")
+    fake_radar.set_status(
+        "manual rejection", status="parked", is_favorite=0,
+        rejected_at="2026-11-28T00:00:00Z",
+        rejected_reason="manual decision", rejected_source="manual",
+    )
+
+    d1.write_result("manual rejection", "analysis", [], "做")
+
+    status = fake_radar.statuses["manual rejection"]
+    assert status["status"] == "parked"
+    assert status["is_favorite"] == 0
+    assert status["rejected_source"] == "manual"
+    assert status["rejected_reason"] == "manual decision"
+
+
+def test_ai_rejection_preserves_manual_favorite_state(fake_radar):
+    fake_radar.add_term("manual favorite")
+    fake_radar.set_status(
+        "manual favorite", status="todo", is_favorite=1,
+        rejected_at="2026-11-28T00:00:00Z",
+        rejected_reason="manual decision", rejected_source="manual",
+    )
+
+    d1.write_result("manual favorite", "analysis", [], "不做", reason="AI decision")
+
+    status = fake_radar.statuses["manual favorite"]
+    assert status["status"] == "todo"
+    assert status["is_favorite"] == 1
+    assert status["rejected_source"] == "manual"
+    assert status["rejected_reason"] == "manual decision"
+
+
+def test_ai_verdict_does_not_downgrade_workflow_state(fake_radar):
+    fake_radar.add_term("already live")
+    fake_radar.set_status("already live", status="live", is_favorite=1)
+
+    d1.write_result("already live", "analysis", [], "做")
+
+    status = fake_radar.statuses["already live"]
+    assert status["status"] == "live"
+    assert status["is_favorite"] == 1
