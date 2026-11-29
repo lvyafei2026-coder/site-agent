@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from src.app.enums import CurationStatus, PageQueryMode, PageStatus
 from src.app.tools.adapters.cloudflare import database, radar_database
+from . import d1
 from src.app.tools.adapters.cloudflare.sql import PAGE_QUERIES
 
 _RANK = {
@@ -89,7 +90,7 @@ def mark(terms: list[str], status: str) -> dict:
         return {"ok": False, "updated": 0, "changes": []}
     changes = []
     for term in terms:
-        key = norm_term(term)
+        key = d1.term_key(term)
         row = radar_database.query("""
             SELECT t.term, s.status, s.term_id
             FROM radar_terms t JOIN radar_term_status s ON s.term_id = t.term_id

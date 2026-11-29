@@ -106,6 +106,17 @@ def test_mark_updates_manual_status_in_d1(fake_radar):
     assert fake_radar.statuses["a term"]["status"] == "live"
 
 
+def test_mark_uses_radar_term_key_for_hyphenated_terms(fake_radar):
+    fake_radar.add_term("is-it-black-friday-today")
+    fake_radar.set_status("is-it-black-friday-today", status="todo", is_favorite=1)
+
+    out = ss.mark(["is-it-black-friday-today"], "wip")
+
+    assert out["updated"] == 1
+    assert fake_radar.statuses["is-it-black-friday-today"]["status"] == "wip"
+    assert fake_radar.queries[-1][1] == ["is-it-black-friday-today"]
+
+
 def test_read_ledger_uses_agent_database(monkeypatch):
     class FakeDatabase:
         def query(self, sql, params):
