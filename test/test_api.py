@@ -138,3 +138,28 @@ def test_llm_quota_endpoint(monkeypatch):
             "quota": {"x-ratelimit-remaining-requests": "149"}, "checked_at": "t"}
     monkeypatch.setattr(routes, "check_quota", lambda: fake)
     assert client.get("/llm-quota").json() == fake
+
+
+def test_live_pages_reads_agent_d1(monkeypatch):
+    import src.app.api.routes as routes
+
+    calls = []
+
+    def query(sql, params=None):
+        calls.append((sql, params or []))
+        if "COUNT(*) AS n" in sql:
+            return [{"site": "figurine", "n": 2}]
+        return [{
+            "site": "figurine", "keyword": "ai figurine",
+            "slug": "ai-figurine", "status": "deployed", "created_at": 123
+        }]
+
+    monkeypatch.setattr(routes.database, "query", query)
+    response = TestClient(api).get("/pages?q=figurine&site=figurine&status=deployed")
+    assert response.status_code == 200
+    assert response.json()["rows"] == [{
+        "site": "figurine", "keyword": "ai figurine",
+        "slug": "ai-figurine", "status": "deployed", "createdAt": 123
+    }]
+    assert response.json()["sites"] == [{"site": "figurine", "n": 2}]
+    assert calls[0][1] == ["%figurine%", "%figurine%", "figurine", "deployed", 200]
