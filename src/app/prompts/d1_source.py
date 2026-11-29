@@ -5,7 +5,7 @@
 """提示词的 D1 数据源（radar-db 库）——运行时唯一真源。
 
 ★2026-11-17（用户定）：提示词从 site-agent 本地 versions/*.txt 全部迁到 radar-db D1
-（prompts_config / prompt_defaults_config 两表，与 console /rules 的Radar 统一数据库），本地
+（radar_prompts_config / radar_prompt_defaults_config 两表，与 console /rules 的Radar 统一数据库），本地
 txt 文件已删除。运行时只读 D1，/rules/prompts 页面改完最多 TTL_SECONDS 秒生效。
 
 设计要点：
