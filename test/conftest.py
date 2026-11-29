@@ -426,10 +426,14 @@ class FakeRadarDB:
                         and status.get("status") not in {"wip", "live", "parked", "done", "ignored"}):
                     status.update({"status": "todo", "is_favorite": 1})
         elif "update radar_term_status set status" in low:
-            term_id = params[-1]
+            term_id = params[1]
+            expected = params[2] if len(params) > 2 else None
             for key, term in self.terms.items():
-                if term["term_id"] == term_id:
-                    self.statuses.setdefault(key, {})["status"] = params[0]
+                status = self.statuses.get(key, {})
+                if (term["term_id"] == term_id and status.get("is_favorite")
+                        and not status.get("rejected_at")
+                        and (expected is None or status.get("status") == expected)):
+                    status["status"] = params[0]
 
 
 @pytest.fixture
