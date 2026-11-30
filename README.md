@@ -118,7 +118,7 @@ src/app/
 └── utils/                   logger（单行 JSON）
 config/sites.json            32 个站点的清单（配置，不是代码）
 templates/site-page.html     内容页模板（11 个占位符）
-migrations/0001_agent_tables.sql  D1 台账表
+Agent 业务表由 google-trend-radar/migrations/0001_init.sql 统一管理
 ```
 
 **脚手架**：本项目由 [`langgraph-init-cli`](https://pypi.org/project/langgraph-init-cli/)
