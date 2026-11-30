@@ -26,8 +26,6 @@ services:
         sync: false
       - key: FLEET_DOMAIN
         sync: false          # 站群主域；子站 / radar / GSC / 联系邮箱都从这里派生
-      - key: D1_DATABASE_ID
-        sync: false          # Agent 自身台账库
       - key: RADAR_DB_ID
         sync: false          # 与 Radar / Console 共用 radar-db
       - key: KV_NAMESPACE_ID
