@@ -36,7 +36,7 @@ curl -s -X POST localhost:10000/run \
 | `input_text` | ✅ | 运营请求原文 |
 | `intent` | 否 | 强制指定意图，跳过 LLM 分类（`confidence=1.0`） |
 | `tools` | 否 | 显式工具列表，**覆盖**意图默认集；写工具只能这样触发 |
-| `prompt_versions` | 否 | 如 `{"intent": "v2"}`、`{"hotwords": "v2"}`；缺省回退 `config.default_prompt_versions`。所有提示词在 D1 `/rules/prompts`（radar-rules 库），改措辞请到页面新增版本 + 切默认 |
+| `prompt_versions` | 否 | 如 `{"intent": "v2"}`、`{"hotwords": "v2"}`；缺省回退 `config.default_prompt_versions`。所有提示词在 `radar-db.radar_prompts_config` 与 `radar_prompt_defaults_config`，改措辞请到页面新增版本 + 切默认 |
 | `thread_id` | 否 | checkpointer 会话归属，缺省 `run-<毫秒>` |
 
 返回值是完整 state：`output` / `error` / `intent` / `confidence` /
@@ -58,7 +58,7 @@ curl -s -X POST localhost:10000/run \
 | `FLEET_DOMAIN` | 否 | 站群主域，默认 `toolara.dev`；子站 host / radar / 邮箱都从它派生 |
 | `SITES_FILE` | 否 | 站点清单路径，默认 `config/sites.json` |
 | `AGENT_STATE_DIR` | 否 | 本地仓库副本根目录，默认 `data/`；生产 `/data` |
-| `CF_ACCOUNT_ID` / `CF_API_TOKEN` / `RADAR_DB_ID` / `RADAR_DB_ID` | 是 | D1 读写；`RADAR_DB_ID` 是 radar-db，`RADAR_DB_ID` 是与 Radar / Console 共用的热词业务库 |
+| `CF_ACCOUNT_ID` / `CF_API_TOKEN` / `RADAR_DB_ID` | 是 | Agent、Radar 与 Console 共用的 `radar-db` |
 | `KV_NAMESPACE_ID` | 是 | Agent 自有运行标记 KV，仅使用 `agent:` 前缀；热词、候选、人工状态、分析正文与证据全部使用 `RADAR_DB_ID` |
 | `GITHUB_TOKEN` / `GH_ORG` | 是 | 仓库 clone / push / check run |
 | `GSC_SA_JSON` / `GSC_PROPERTY` | 否 | 有则读 GSC，无则返回空列表 |
@@ -81,14 +81,14 @@ API 的 `LLM_MODEL` 要写 **`openai/gpt-4o-mini`**（vendor/model）——以�
 |---|---|---|
 | `FLEET_DOMAIN` | `toolara.dev` | 站群主域；子站 host、radar 地址、邮箱全由它派生 |
 | `GH_ORG` | `lvyafei2026-coder` | GitHub 用户名（token 属于哪个账号就填哪个） |
-| `RADAR_DB_ID` | `07a8858a-b269-4680-9059-b336ccf6fc4b` | radar-db（`agent_*` 表） |
-| `RADAR_DB_ID` | `3ee65aec-e671-41ce-9d09-249cf5a59a1a` | Radar / Console / Agent 共用的 `radar-db`，保存词库、候选、人工状态、分析正文与 SERP / Trends 结果 |
+
+| `RADAR_DB_ID` | `3ee65aec-e671-41ce-9d09-249cf5a59a1a` | Agent / Radar / Console 共用的唯一业务 D1 |
 | `KV_NAMESPACE_ID` | `3cb9c51a017748319ae9924b08ded64c` | Agent 运行标记 KV，仅供 `agent:` 前缀下的短期状态 |
 | `ADMIN_EMAIL` / `CONTACT_EMAIL` | `hello@toolara.dev` | 域名邮箱；`CONTACT_EMAIL` 缺省也是 `hello@<FLEET_DOMAIN>` |
 
 找值位置：
 
-- **D1 id**：Cloudflare Dashboard → Storage & Databases → D1 → `web-clicks-analytics` → Settings → Database ID
+- **D1 id**：Cloudflare Dashboard → Storage & Databases → D1 → `radar-db` → Settings → Database ID
 - **Agent KV id**：Cloudflare Dashboard → Storage & Databases → Workers KV → Agent 运行标记 namespace
 - **域名邮箱**：Cloudflare Email Routing 里配置的 `hello@toolara.dev`
 
