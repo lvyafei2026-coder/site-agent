@@ -134,12 +134,13 @@ flowchart LR
   visitor(["访客 / 浏览器"]) -->|"HTTPS"| proxy["tool-proxy（通用网关）<br/>热点采集 /_ev.js 埋点 · Google 轻登录 /_auth<br/>代理转发 · 共享资源池 · 301 轮询生成<br/>robots / sitemap 生成"]
 
   proxy -->|"埋点 / 登录写入"| d1[("D1 · web-clicks-analytics<br/>events · auth_users")]
-  agent -->|"Agent 业务台账"| radar[("D1 · radar-db<br/>radar_* · agent_*")]
+  agent["site-agent"] -->|"业务读写"| radar[("D1 · radar-db<br/>radar_* · agent_*")]
   proxy -->|"service binding 转发"| sub["cloudflare Worker 子域函数<br/>总站互链流量计数 · 各站点互 rel 链<br/>新增站点接入（DOMAIN_MAP）"]
   sub -->|"页面产物"| gh[("github<br/>32 个子站仓库")]
 
   console["site-console（运营工作台）<br/>站点数据 tabs（只读 D1）<br/>AI 手动分析额度 5/天 · 工作台 + CSV"]
-  console -->|"只读"| d1
+  console -->|"站点埋点 / 登录"| d1
+  console -->|"热词 / Agent 页面"| radar
   console <-->|"读写"| kv[("KV<br/>QuotaKV · RadarKV")]
 
   src["Google Trends 热词<br/>Suggest / DDG SERP 探子池"] --> radar["google-trend-radar（抓取器）<br/>抓取 · 打分 · 候选 · 编辑器<br/>SERP 竞争度 · 30 天趋势曲线"]
