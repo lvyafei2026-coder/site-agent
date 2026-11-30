@@ -35,7 +35,11 @@ from src.app.nodes.page_nodes import (page_audit, page_plan, page_push, page_ren
                                       page_verify, page_write)
 from src.app.observability.langsmith import observed, public_config
 from src.app.observability.trace import page_snapshot, run_traced
-from src.app.services.page_build_service import todo_pool_size
+from src.app.services.page_build_service import list_pages as _list_pages, todo_pool_size
+
+
+def list_pages(q: str = "", site: str = "", status: str = "", limit: int = 200) -> dict[str, Any]:
+    return _list_pages(q, site, status, limit)
 
 
 def build_page_graph():
