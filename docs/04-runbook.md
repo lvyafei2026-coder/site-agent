@@ -223,14 +223,7 @@ Smith 上完全看不见，页面只显示「SERP 源不可用，本轮已跳过
 
 ## 3. D1 建表
 
-```bash
-# 在 Radar 的 radar-db执行（与 events 同库，便于 join）
-wrangler d1 execute <DB_NAME> --remote --file=migrations/0001_agent_tables.sql
-```
-
-建 7 张表：`agent_pages` / `agent_reports` / `agent_backlinks` / `agent_events` /
-`agent_reflections` / `agent_tool_calls` / `agent_idempotency`。
-checkpointer 的表由 `langgraph-checkpoint-sqlite` 自动创建，不要手工改。
+Agent 与 Radar 共用 `radar-db`。所有 `agent_*` 表由 `google-trend-radar/migrations/0001_init.sql` 统一管理；新环境只需按 Radar 仓库的迁移流程初始化，不再单独创建 Agent D1。checkpointer 使用进程内 memory，不属于 D1。
 
 ## 4. Render
 
