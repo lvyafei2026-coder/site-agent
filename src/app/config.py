@@ -151,8 +151,8 @@ def load_sites(path: Path = SITES_FILE) -> dict[str, SiteConfig]:
 # assets.directory 指向它）、页面能套 templates/site-page.html、有 Contents 写权限。
 SITES: dict[str, SiteConfig] = load_sites()
 
-# Cloudflare 凭据：热词业务通过 RADAR_DB_ID 读写 radar-db；D1_DATABASE_ID 是 Agent 自身台账库。
-# KV_NAMESPACE_ID 只供 Agent 的 agent: 状态标记，不再存储热词、候选或分析正文。
+# Cloudflare：Agent、Radar 与 Console 的业务数据统一使用 radar-db。
+# KV_NAMESPACE_ID 只供 Agent 的 agent: 运行标记。
 CF_ACCOUNT_ID = env("CF_ACCOUNT_ID", "")
 KV_NAMESPACE_ID = env("KV_NAMESPACE_ID", "")
 CF_API_TOKEN = env("CF_API_TOKEN", "")

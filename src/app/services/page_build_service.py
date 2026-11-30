@@ -210,6 +210,47 @@ def retarget_planned_site(term: str, text: str = "") -> dict[str, Any]:
     return out
 
 
+
+def list_pages(q: str = "", site: str = "", status: str = "", limit: int = 200) -> dict[str, Any]:
+    """读取 radar-db 中已上线页面及站点计数。"""
+    where = ["status IN ('deployed', 'indexed', 'verified')"]
+    params: list[Any] = []
+    if q.strip():
+        where.append("(keyword LIKE ? OR slug LIKE ?)")
+        params.extend([f"%{q.strip()[:80]}%", f"%{q.strip()[:80]}%"])
+    if site.strip():
+        where.append("site = ?")
+        params.append(site.strip()[:80])
+    if status in {"deployed", "indexed", "verified"}:
+        where.append("status = ?")
+        params.append(status)
+
+    limit = max(1, min(int(limit or 200), 500))
+    rows = database.query(
+        "SELECT site, keyword, slug, status, created_at FROM agent_pages WHERE "
+        + " AND ".join(where) + " ORDER BY created_at DESC LIMIT ?",
+        [*params, limit],
+    )
+    sites = database.query(
+        "SELECT site, COUNT(*) AS n FROM agent_pages "
+        "WHERE status IN ('deployed', 'indexed', 'verified') "
+        "GROUP BY site ORDER BY site"
+    )
+    return {
+        "ok": True,
+        "rows": [{
+            "site": row.get("site") or "",
+            "keyword": row.get("keyword") or "",
+            "slug": row.get("slug") or "",
+            "status": row.get("status") or "",
+            "createdAt": int(row.get("created_at") or 0),
+        } for row in rows],
+        "sites": [{"site": row["site"], "n": int(row.get("n") or 0)}
+                  for row in sites if row.get("site")],
+        "limit": limit,
+    }
+
+
 def todo_pool_size() -> int:
     """待开发池大小（汇总/日志用），直接统计 radar-db。"""
     return d1.todo_count()
