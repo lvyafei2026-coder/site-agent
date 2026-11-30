@@ -9,7 +9,7 @@ import json
 import pytest
 
 from src.app.config import (
-    FLEET_DOMAIN, INTENTS, SITES, Settings, load_sites, settings,
+    FLEET_DOMAIN, INTENTS, RADAR_DB_ID, SITES, Settings, load_sites, settings,
 )
 from src.app.memory.checkpointer import get_checkpointer
 
@@ -20,6 +20,14 @@ def test_settings_contract():
     # 提示词真源在 D1，config 只保留各 task 的兜底默认版本号
     from src.app.prompts import PROMPT_TASKS
     assert set(settings.default_prompt_versions) == set(PROMPT_TASKS)
+
+
+def test_agent_d1_uses_radar_db():
+    from src.app.tools.adapters.cloudflare import database, radar_database
+    from src.app.tools.adapters.cloudflare.client import CloudflareClient
+
+    assert CloudflareClient().database_id == RADAR_DB_ID
+    assert database is radar_database
 
 
 def test_intents_are_the_single_source():
