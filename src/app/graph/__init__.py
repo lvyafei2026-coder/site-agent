@@ -22,12 +22,12 @@ from src.app.graph.normal_graph import (  # noqa: F401
     build_normal_graph, get_normal_graph, run_workflow,
 )
 from src.app.graph.page_graph import (  # noqa: F401
-    build_page_graph, get_page_graph, run_page_build,
+    build_page_graph, get_page_graph, list_pages, run_page_build,
 )
 
 __all__ = [
     "get_normal_graph", "build_normal_graph", "run_workflow",
     "get_hotword_graph", "build_hotword_graph", "run_hotwords",
     "run_term_analysis",
-    "get_page_graph", "build_page_graph", "run_page_build",
+    "get_page_graph", "build_page_graph", "run_page_build", "list_pages",
 ]
