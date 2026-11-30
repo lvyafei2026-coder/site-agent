@@ -140,21 +140,24 @@ def test_llm_quota_endpoint(monkeypatch):
     assert client.get("/llm-quota").json() == fake
 
 
-def test_live_pages_reads_agent_d1(monkeypatch):
+def test_live_pages_reads_radar_db(monkeypatch):
     import src.app.api.routes as routes
 
-    calls = []
+    seen = {}
 
-    def query(sql, params=None):
-        calls.append((sql, params or []))
-        if "COUNT(*) AS n" in sql:
-            return [{"site": "figurine", "n": 2}]
-        return [{
-            "site": "figurine", "keyword": "ai figurine",
-            "slug": "ai-figurine", "status": "deployed", "created_at": 123
-        }]
+    def list_pages(q, site, status, limit):
+        seen.update(q=q, site=site, status=status, limit=limit)
+        return {
+            "ok": True,
+            "rows": [{
+                "site": "figurine", "keyword": "ai figurine",
+                "slug": "ai-figurine", "status": "deployed", "createdAt": 123
+            }],
+            "sites": [{"site": "figurine", "n": 2}],
+            "limit": limit,
+        }
 
-    monkeypatch.setattr(routes.database, "query", query)
+    monkeypatch.setattr(routes, "list_pages", list_pages)
     response = TestClient(api).get("/pages?q=figurine&site=figurine&status=deployed")
     assert response.status_code == 200
     assert response.json()["rows"] == [{
@@ -162,4 +165,4 @@ def test_live_pages_reads_agent_d1(monkeypatch):
         "slug": "ai-figurine", "status": "deployed", "createdAt": 123
     }]
     assert response.json()["sites"] == [{"site": "figurine", "n": 2}]
-    assert calls[0][1] == ["%figurine%", "%figurine%", "figurine", "deployed", 200]
+    assert seen == {"q": "figurine", "site": "figurine", "status": "deployed", "limit": 200}
