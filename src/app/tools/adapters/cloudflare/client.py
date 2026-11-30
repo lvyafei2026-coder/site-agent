@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 import requests
 
-from src.app.config import env
+from src.app.config import RADAR_DB_ID, env
 
 API = "https://api.cloudflare.com/client/v4"
 
@@ -36,7 +36,7 @@ class CloudflareClient:
 
     @property
     def database_id(self) -> str:
-        return self._database_id or env("D1_DATABASE_ID", required=True)
+        return self._database_id or RADAR_DB_ID
 
     def url(self, *segments: str) -> str:
         path = "/".join(quote(str(s), safe=":") for s in segments)
