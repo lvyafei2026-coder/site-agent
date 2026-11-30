@@ -29,12 +29,11 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 from src.app.config import settings
-from src.app.graph import run_hotwords, run_page_build, run_term_analysis, run_workflow
+from src.app.graph import list_pages, run_hotwords, run_page_build, run_term_analysis, run_workflow
 from src.app.graph.state import HOTWORD_LIMIT_MAX
 from src.app.llm.quota import check_quota
 from src.app.observability.hotword_progress import hotword_progress
 from src.app.observability.metrics import metrics
-from src.app.tools.adapters.cloudflare import database
 from src.app.utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -153,42 +152,5 @@ def llm_quota() -> dict:
 
 @api.get("/pages")
 def pages(q: str = "", site: str = "", status: str = "", limit: int = 200) -> dict:
-    """读取 Agent 自身 D1 台账中的已上线页面。"""
-    where = ["status IN ('deployed', 'indexed', 'verified')"]
-    params: list = []
-    if q.strip():
-        where.append("(keyword LIKE ? OR slug LIKE ?)")
-        params.extend([f"%{q.strip()[:80]}%", f"%{q.strip()[:80]}%"])
-    if site.strip():
-        where.append("site = ?")
-        params.append(site.strip()[:80])
-    if status in {"deployed", "indexed", "verified"}:
-        where.append("status = ?")
-        params.append(status)
-
-    limit = max(1, min(int(limit or 200), 500))
-    rows = database.query(
-        "SELECT site, keyword, slug, status, created_at FROM agent_pages WHERE "
-        + " AND ".join(where) + " ORDER BY created_at DESC LIMIT ?",
-        [*params, limit],
-    )
-    sites = database.query(
-        "SELECT site, COUNT(*) AS n FROM agent_pages "
-        "WHERE status IN ('deployed', 'indexed', 'verified') "
-        "GROUP BY site ORDER BY site"
-    )
-    return {
-        "ok": True,
-        "rows": [{
-            "site": row.get("site") or "",
-            "keyword": row.get("keyword") or "",
-            "slug": row.get("slug") or "",
-            "status": row.get("status") or "",
-            "createdAt": int(row.get("created_at") or 0),
-        } for row in rows],
-        "sites": [{
-            "site": row["site"],
-            "n": int(row.get("n") or 0),
-        } for row in sites if row.get("site")],
-        "limit": limit,
-    }
+    """读取 radar-db 中已上线页面。"""
+    return list_pages(q, site, status, limit)
