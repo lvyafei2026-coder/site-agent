@@ -133,7 +133,8 @@ sequenceDiagram
 flowchart LR
   visitor(["访客 / 浏览器"]) -->|"HTTPS"| proxy["tool-proxy（通用网关）<br/>热点采集 /_ev.js 埋点 · Google 轻登录 /_auth<br/>代理转发 · 共享资源池 · 301 轮询生成<br/>robots / sitemap 生成"]
 
-  proxy -->|"埋点 / 登录写入"| d1[("D1 · web-clicks-analytics<br/>events · auth_users · agent_* 台账")]
+  proxy -->|"埋点 / 登录写入"| d1[("D1 · web-clicks-analytics<br/>events · auth_users")]
+  agent -->|"Agent 业务台账"| radar[("D1 · radar-db<br/>radar_* · agent_*")]
   proxy -->|"service binding 转发"| sub["cloudflare Worker 子域函数<br/>总站互链流量计数 · 各站点互 rel 链<br/>新增站点接入（DOMAIN_MAP）"]
   sub -->|"页面产物"| gh[("github<br/>32 个子站仓库")]
 
