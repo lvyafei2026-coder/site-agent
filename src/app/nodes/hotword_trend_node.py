@@ -46,8 +46,18 @@ def gather_trend(state: HotwordLoopState) -> dict[str, Any]:
     result = res["result"]
     if result.get("writeErrors"):
         word.setdefault("writeErrors", []).extend(result["writeErrors"])
-    word["evidence"][STEP] = bool(result.get("ok"))
-    if result.get("error"):
+    data = result.get("data") or {}
+    points = data.get("points") or []
+    valid_points = [
+        point for point in points
+        if isinstance(point, dict) and isinstance(point.get("v"), (int, float))
+    ]
+    summary = data.get("summary")
+    has_chart = bool(result.get("ok") and len(valid_points) >= 5 and isinstance(summary, dict) and summary)
+
+    word["evidence"][STEP] = has_chart
+    if not has_chart:
+        detail = result.get("error") or "趋势数据为空或不足，未生成有效趋势图"
         word["notice"] = "；".join(x for x in (
-            word.get("notice"), f"趋势未取到：{result['error']}") if x)
+            word.get("notice"), f"趋势未取到：{detail}") if x)
     return {"word": word}
