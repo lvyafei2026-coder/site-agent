@@ -127,7 +127,7 @@ def test_signals_of():
 
 def test_decide_priority():
     assert decide("7) 结论：做，工具站") == ("做", "")
-    assert decide("7) 结论：观望") == ("观望", "")
+    assert decide("7) 结论：观望") == ("不做", "AI 判定观望，按规则归入不做")
     assert decide("7) 结论：不做") == ("不做", "")
     verdict, reason = decide("7) 结论：观望，但是真人姓名有侵权风险")
     assert verdict == "不做" and "姓名权" in reason
@@ -343,13 +343,21 @@ def test_run_hotwords_source_failure_only_disables_that_source(fake_radar, monke
     monkeypatch.setattr(scrape_serp, "fetch_serp", unavailable)
     monkeypatch.setattr(scrape_trend, "fetch_interest", lambda *a, **k: {
         "points": [], "summary": {}, "attempts": []})
-    monkeypatch.setattr(llm_io, "complete",
-                        lambda *_a, **_k: ("7) 结论：观望\\n8) 信号标签：无", "fake"))
+    llm_calls = {"n": 0}
+
+    def fake_llm(*_args, **_kwargs):
+        llm_calls["n"] += 1
+        return "7) 结论：观望\\n8) 信号标签：无", "fake"
+
+    monkeypatch.setattr(llm_io, "complete", fake_llm)
 
     out = hotword_graph.run_hotwords(limit=10)
-    assert out["fetched"] == 6 and out["analyzed"] == 6
+    assert out["fetched"] == 6 and out["analyzed"] == 0
+    assert out["failed"] == 6
     assert out["disabledSources"] == ["serp"]
     assert calls["serp"] == 1
+    assert llm_calls["n"] == 0
+    assert all("趋势未抓取到有效趋势图" in item["error"] for item in out["items"])
 
 
 def test_select_pending_excludes_curated_and_completed(fake_radar):
