@@ -68,6 +68,8 @@ def decide(text: str, signal: str = "") -> tuple[str, str]:
     """结论 + 理由。红线与 SERP 作品硬证据都能把结论压成「不做」。"""
     verdict = verdict_of(text)
     reason = ""
+    if verdict == Verdict.WATCH.value:
+        verdict, reason = Verdict.SKIP.value, "AI 判定观望，按规则归入不做"
     risk = redline_of(text)
     if verdict != Verdict.SKIP.value and risk:
         verdict, reason = Verdict.SKIP.value, risk
@@ -80,6 +82,11 @@ def llm_analyze(state: HotwordLoopState) -> dict[str, Any]:
     """读 body / signals 出结论，正文与解析结果放进 ai 通道给后置动作节点。"""
     word = state["word"]
     degrade = state["degrade"]
+    if not word.get("evidence", {}).get("trend"):
+        msg = "30 天趋势未抓取到有效趋势图，跳过分析"
+        word["error"] = "；".join(x for x in (word.get("error"), msg) if x)
+        word["notice"] = "；".join(x for x in (word.get("notice"), msg) if x)
+        return {"word": word}
     try:
         text, model = llm_io.complete(build_messages(
             state["body"], prompt_version=state.get("prompt_version"),
