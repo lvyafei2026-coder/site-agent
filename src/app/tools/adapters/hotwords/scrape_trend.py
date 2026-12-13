@@ -138,6 +138,8 @@ def fetch_interest(
                  bool(sess.cookies.get("NID")))
         if page.status_code == 429:
             raise SourceUnavailable("google-trends", "Google Trends Cookie 请求触发限流（429）", attempts)
+    except SourceUnavailable:
+        raise
     except Exception as exc:
         attempts.append({"step": "cookie", "status": 0, "note": "连接失败"})
         log.warning("TREND request step=cookie term=%r exception=%s", keyword, str(exc)[:240])
