@@ -17,6 +17,8 @@ from . import d1, scrape_serp, scrape_trend
 log = logging.getLogger(__name__)
 
 SERP_GAP_SEC = 1.5
+_serp_lock = threading.Lock()
+_last_serp_at = 0.0
 TREND_GAP_SEC = 15
 TREND_COOLDOWN_SEC = 30 * 60
 TREND_WAIT_LIMIT_SEC = 30
