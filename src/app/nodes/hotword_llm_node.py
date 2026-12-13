@@ -84,6 +84,8 @@ def llm_analyze(state: HotwordLoopState) -> dict[str, Any]:
     degrade = state["degrade"]
     if not word.get("evidence", {}).get("trend"):
         msg = "30 天趋势未抓取到有效趋势图，跳过分析"
+        log.warning("LLM analysis_skipped term=%r reason=missing_valid_trend evidence=%s notice=%s",
+                    word.get("term"), word.get("evidence"), word.get("notice"))
         word["error"] = "；".join(x for x in (word.get("error"), msg) if x)
         word["notice"] = "；".join(x for x in (word.get("notice"), msg) if x)
         return {"word": word}
