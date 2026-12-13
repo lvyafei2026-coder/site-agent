@@ -29,13 +29,17 @@ def gather_trend(state: HotwordLoopState) -> dict[str, Any]:
     degrade = state["degrade"]
 
     if STEP in degrade.disabled:
+        log.warning("TREND node_skipped term=%r reason=source_disabled", word.get("term"))
         word["notice"] = "；".join(x for x in (
             word.get("notice"), "趋势未取到：本轮已跳过（源不可用）") if x)
         word["evidence"][STEP] = False
         return {"word": word}
 
+    log.info("TREND node_started term=%r", word.get("term"))
     res = tool_service.execute_for_step(STEP, term=word["term"])
     if not res["ok"]:
+        log.warning("TREND node_failed term=%r error=%s retryable=%s",
+                    word.get("term"), res.get("error"), res.get("retryable"))
         word["notice"] = "；".join(x for x in (
             word.get("notice"), f"趋势未取到：{res['error']}") if x)
         word["evidence"][STEP] = False
@@ -58,6 +62,9 @@ def gather_trend(state: HotwordLoopState) -> dict[str, Any]:
     word["evidence"][STEP] = has_chart
     if not has_chart:
         detail = result.get("error") or "趋势数据为空或不足，未生成有效趋势图"
+        log.warning("TREND invalid_chart term=%r from_cache=%s point_count=%d valid_points=%d summary_type=%s summary=%r",
+                    word.get("term"), result.get("fromCache"), len(points),
+                    len(valid_points), type(summary).__name__, summary)
         word["notice"] = "；".join(x for x in (
             word.get("notice"), f"趋势未取到：{detail}") if x)
     return {"word": word}
