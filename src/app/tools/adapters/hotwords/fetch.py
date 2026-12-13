@@ -21,11 +21,11 @@ _serp_lock = threading.Lock()
 _last_serp_at = 0.0
 TREND_GAP_SEC = 15
 TREND_COOLDOWN_SEC = 30 * 60
-TREND_WAIT_LIMIT_SEC = 30
+TREND_WAIT_LIMIT_SEC = 180
 
 
-def _acquire_trend_slot() -> None:
-    """D1 原子节流：跨 Agent 实例共享 15 秒间隔；冷却期间不发请求。"""
+def _acquire_trend_slot(step: str) -> None:
+    """每次 Google Trends HTTP 请求前原子预留全局请求时隙。"""
     deadline = time.monotonic() + TREND_WAIT_LIMIT_SEC
     while True:
         now = int(time.time() * 1000)
@@ -40,6 +40,7 @@ def _acquire_trend_slot() -> None:
             RETURNING source
         """, [now + TREND_GAP_SEC * 1000, now, now])
         if rows:
+            log.info("TREND slot_acquired step=%s wait_limit_sec=%d", step, TREND_WAIT_LIMIT_SEC)
             return
         state = d1.radar_database.query(
             "SELECT cooldown_until, next_allowed_at FROM radar_source_control WHERE source = 'google-trends'"
@@ -48,7 +49,7 @@ def _acquire_trend_slot() -> None:
             remain = (int(state[0]["cooldown_until"]) - now) // 1000
             raise SourceUnavailable("google-trends", f"全局冷却中，约 {remain} 秒后恢复")
         if time.monotonic() >= deadline:
-            raise SourceUnavailable("google-trends", "请求队列繁忙，稍后重试")
+            raise SourceUnavailable("google-trends", f"{step} 请求排队超过 {TREND_WAIT_LIMIT_SEC} 秒")
         time.sleep(1)
 
 
@@ -152,9 +153,9 @@ def trend(term: str) -> dict[str, Any]:
     else:
         log.info("TREND cache_miss term=%r; acquiring global slot", term)
     try:
-        _acquire_trend_slot()
-        log.info("TREND slot_acquired term=%r", term)
-        result = scrape_trend.fetch_interest(term)
+        result = scrape_trend.fetch_interest(
+            term, before_request=lambda step: _acquire_trend_slot(step)
+        )
     except SourceUnavailable as exc:
         log.warning("TREND source_unavailable term=%r source=%s error=%s attempts=%s",
                     term, exc.source, str(exc), exc.attempts)
