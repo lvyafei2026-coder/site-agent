@@ -167,6 +167,9 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
             continue
         attempts.append({"step": "csv", "status": csv_resp.status_code,
                          "note": "" if csv_resp.ok else "HTTP " + str(csv_resp.status_code)})
+        if csv_resp.status_code == 429:
+            last_note = "Google Trends CSV 限流（429），触发全局冷却"
+            break
         if not csv_resp.ok:
             last_note = "csv HTTP " + str(csv_resp.status_code)
             continue
