@@ -124,9 +124,21 @@ def serp(term: str) -> dict[str, Any]:
     }
 
 
+def _valid_trend_payload(payload: dict[str, Any] | None) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    points = payload.get("points")
+    valid_points = [
+        point for point in (points or [])
+        if isinstance(point, dict) and isinstance(point.get("v"), (int, float))
+    ]
+    summary = payload.get("summary")
+    return len(valid_points) >= 5 and isinstance(summary, dict) and bool(summary)
+
+
 def trend(term: str) -> dict[str, Any]:
     cached = d1.read_payload(term, "trend_json")
-    if _cache_fresh(cached, d1.TREND_TTL_MS):
+    if _cache_fresh(cached, d1.TREND_TTL_MS) and _valid_trend_payload(cached):
         log.info("TREND cache_hit term=%r points=%d", term, len(cached.get("points") or []))
         return {
             "ok": True, "data": cached, "error": "", "fromCache": True,
@@ -134,7 +146,11 @@ def trend(term: str) -> dict[str, Any]:
             "writes": [], "writeErrors": [],
         }
 
-    log.info("TREND cache_miss term=%r; acquiring global slot", term)
+    if cached and _cache_fresh(cached, d1.TREND_TTL_MS):
+        log.warning("TREND invalid_cache term=%r points=%d summary=%r; refetching",
+                    term, len(cached.get("points") or []), cached.get("summary"))
+    else:
+        log.info("TREND cache_miss term=%r; acquiring global slot", term)
     try:
         _acquire_trend_slot()
         log.info("TREND slot_acquired term=%r", term)
