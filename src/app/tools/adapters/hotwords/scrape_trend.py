@@ -20,7 +20,7 @@ import logging
 import re
 import time
 import urllib.parse as up
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -109,7 +109,9 @@ def summarize_interest(points: list[dict]) -> Optional[dict]:
     return {"avg": avg, "max": mx, "last": last, "delta": delta, "direction": direction}
 
 
-def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
+def fetch_interest(
+    term: str, geo: str = "", before_request: Callable[[str], None] | None = None
+) -> dict[str, Any]:
     """抓 30 天逐日兴趣度。
 
     返回 {points, summary, attempts}；失败抛异常（带 attempts）。
@@ -121,14 +123,21 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
     attempts: list[dict] = []
     last_note = ""
 
-    # 拿 NID cookie（失败不拦，有些节点不种也能直调）；Session 自动带后续请求
+    # 每个 HTTP 请求分别预留全局时隙，包含 Cookie、Explore 和 CSV。
+    if before_request:
+        before_request("cookie")
+    # 拿 NID cookie（非 429 失败不拦，有些节点不种也能直调）；Session 自动带后续请求
+    started = time.monotonic()
     try:
         page = sess.get("https://trends.google.com/trends/explore?geo=US",
                         headers={"User-Agent": UA, "Accept": "text/html"}, timeout=(8, 20))
         attempts.append({"step": "cookie", "status": page.status_code,
                          "note": "NID" if "NID" in (sess.cookies.get("NID") or "") else "无 cookie"})
-        log.info("TREND request step=cookie term=%r status=%d has_nid=%s",
-                 keyword, page.status_code, bool(sess.cookies.get("NID")))
+        log.info("TREND request step=cookie term=%r status=%d elapsed_ms=%d has_nid=%s",
+                 keyword, page.status_code, int((time.monotonic() - started) * 1000),
+                 bool(sess.cookies.get("NID")))
+        if page.status_code == 429:
+            raise SourceUnavailable("google-trends", "Google Trends Cookie 请求触发限流（429）", attempts)
     except Exception as exc:
         attempts.append({"step": "cookie", "status": 0, "note": "连接失败"})
         log.warning("TREND request step=cookie term=%r exception=%s", keyword, str(exc)[:240])
@@ -140,8 +149,9 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
     headers = dict(BASE_HEADERS)
 
     for i in range(1):
-        if i:
-            time.sleep(0)
+        if before_request:
+            before_request("explore")
+        started = time.monotonic()
         try:
             resp = sess.get(
                 "https://trends.google.com/trends/api/explore?hl=en-US&tz=0&req=" + up.quote(req_json),
@@ -153,8 +163,9 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
             continue
         attempts.append({"step": "explore", "status": resp.status_code,
                          "note": "" if resp.ok else "HTTP " + str(resp.status_code)})
-        log.info("TREND request step=explore term=%r status=%d bytes=%d",
-                 keyword, resp.status_code, len(resp.content or b""))
+        log.info("TREND request step=explore term=%r status=%d elapsed_ms=%d bytes=%d",
+                 keyword, resp.status_code, int((time.monotonic() - started) * 1000),
+                 len(resp.content or b""))
         if resp.status_code == 429:
             last_note = "Google Trends 限流（429），触发全局冷却"
             break
@@ -165,6 +176,9 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
         if not widget:
             last_note = "explore 响应里没有 TIMESERIES（可能被限流）"
             continue
+        if before_request:
+            before_request("csv")
+        started = time.monotonic()
         try:
             csv_resp = sess.get(
                 "https://trends.google.com/trends/api/widgetdata/multiline/csv?hl=en-US&tz=0&req="
@@ -177,8 +191,9 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
             continue
         attempts.append({"step": "csv", "status": csv_resp.status_code,
                          "note": "" if csv_resp.ok else "HTTP " + str(csv_resp.status_code)})
-        log.info("TREND request step=csv term=%r status=%d bytes=%d",
-                 keyword, csv_resp.status_code, len(csv_resp.content or b""))
+        log.info("TREND request step=csv term=%r status=%d elapsed_ms=%d bytes=%d",
+                 keyword, csv_resp.status_code, int((time.monotonic() - started) * 1000),
+                 len(csv_resp.content or b""))
         if csv_resp.status_code == 429:
             last_note = "Google Trends CSV 限流（429），触发全局冷却"
             break
