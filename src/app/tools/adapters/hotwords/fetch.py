@@ -127,27 +127,37 @@ def serp(term: str) -> dict[str, Any]:
 def trend(term: str) -> dict[str, Any]:
     cached = d1.read_payload(term, "trend_json")
     if _cache_fresh(cached, d1.TREND_TTL_MS):
+        log.info("TREND cache_hit term=%r points=%d", term, len(cached.get("points") or []))
         return {
             "ok": True, "data": cached, "error": "", "fromCache": True,
             "pointCount": len(cached.get("points") or []),
             "writes": [], "writeErrors": [],
         }
 
-    _acquire_trend_slot()
+    log.info("TREND cache_miss term=%r; acquiring global slot", term)
     try:
+        _acquire_trend_slot()
+        log.info("TREND slot_acquired term=%r", term)
         result = scrape_trend.fetch_interest(term)
     except SourceUnavailable as exc:
+        log.warning("TREND source_unavailable term=%r source=%s error=%s attempts=%s",
+                    term, exc.source, str(exc), exc.attempts)
         if any(int(item.get("status") or 0) == 429 for item in exc.attempts):
             _cooldown_trend()
+            log.error("TREND global_cooldown_started term=%r duration_sec=%d",
+                      term, TREND_COOLDOWN_SEC)
         raise
     except Exception as exc:
-        log.warning("TREND 失败 %s: %s", term, exc)
+        log.exception("TREND unexpected_failure term=%r", term)
         note(fetchError=str(exc)[:300])
         return {
             "ok": False, "data": None, "error": str(exc)[:120],
             "fromCache": False, "pointCount": 0, "writes": [], "writeErrors": [],
         }
 
+    log.info("TREND fetched term=%r points=%d summary=%s attempts=%s",
+             term, len(result.get("points") or []), bool(result.get("summary")),
+             result.get("attempts") or [])
     note(attempts=result.get("attempts") or [],
          pointCount=len(result.get("points") or []),
          summary=result.get("summary") or {})
