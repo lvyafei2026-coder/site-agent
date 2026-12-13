@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import urllib.parse as up
@@ -24,6 +25,8 @@ from typing import Any, Optional
 import requests
 
 from src.app.utils.source_errors import SourceUnavailable
+
+log = logging.getLogger(__name__)
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -124,8 +127,11 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
                         headers={"User-Agent": UA, "Accept": "text/html"}, timeout=(8, 20))
         attempts.append({"step": "cookie", "status": page.status_code,
                          "note": "NID" if "NID" in (sess.cookies.get("NID") or "") else "无 cookie"})
-    except Exception:
+        log.info("TREND request step=cookie term=%r status=%d has_nid=%s",
+                 keyword, page.status_code, bool(sess.cookies.get("NID")))
+    except Exception as exc:
         attempts.append({"step": "cookie", "status": 0, "note": "连接失败"})
+        log.warning("TREND request step=cookie term=%r exception=%s", keyword, str(exc)[:240])
 
     req_json = json.dumps(
         {"comparisonItem": [{"keyword": keyword, "geo": geo, "time": TIME_WINDOW}],
@@ -142,10 +148,13 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
                 headers=headers, timeout=(8, 20))
         except Exception as exc:
             attempts.append({"step": "explore", "status": 0, "note": "连接失败"})
+            log.warning("TREND request step=explore term=%r exception=%s", keyword, str(exc)[:240])
             last_note = str(exc)
             continue
         attempts.append({"step": "explore", "status": resp.status_code,
                          "note": "" if resp.ok else "HTTP " + str(resp.status_code)})
+        log.info("TREND request step=explore term=%r status=%d bytes=%d",
+                 keyword, resp.status_code, len(resp.content or b""))
         if resp.status_code == 429:
             last_note = "Google Trends 限流（429），触发全局冷却"
             break
@@ -163,10 +172,13 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
                 headers=headers, timeout=(8, 20))
         except Exception as exc:
             attempts.append({"step": "csv", "status": 0, "note": "连接失败"})
+            log.warning("TREND request step=csv term=%r exception=%s", keyword, str(exc)[:240])
             last_note = str(exc)
             continue
         attempts.append({"step": "csv", "status": csv_resp.status_code,
                          "note": "" if csv_resp.ok else "HTTP " + str(csv_resp.status_code)})
+        log.info("TREND request step=csv term=%r status=%d bytes=%d",
+                 keyword, csv_resp.status_code, len(csv_resp.content or b""))
         if csv_resp.status_code == 429:
             last_note = "Google Trends CSV 限流（429），触发全局冷却"
             break
@@ -176,8 +188,13 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
         points = parse_interest_csv(csv_resp.text)
         if not points:
             last_note = "CSV 解析为空"
+            log.warning("TREND parse_empty term=%r csv_bytes=%d preview=%r",
+                        keyword, len(csv_resp.text), csv_resp.text[:160])
             continue
-        return {"points": points, "summary": summarize_interest(points), "attempts": attempts}
+        summary = summarize_interest(points)
+        log.info("TREND parse_success term=%r points=%d summary=%s",
+                 keyword, len(points), bool(summary))
+        return {"points": points, "summary": summary, "attempts": attempts}
 
     # 3 发全失败：区分「连不上 / 全 429」和「单词解析问题」，都按源级不可用上报——
     # 但上层对趋势的处理是「本批禁用趋势、继续分析」，不像 SERP 那样直接中止整批。
@@ -186,4 +203,6 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
         note = "连不上 Google Trends（请求失败）" + (f"：{last_note}" if last_note else "")
     else:
         note = f"Google Trends 请求失败（最后一次：{last_note}）"
+    log.error("TREND fetch_failed term=%r reason=%s attempts=%s",
+              keyword, note, attempts)
     raise SourceUnavailable("google-trends", note + "，过几分钟再试", attempts)
