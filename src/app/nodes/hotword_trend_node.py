@@ -33,10 +33,7 @@ def gather_trend(state: HotwordLoopState) -> dict[str, Any]:
         word["notice"] = "；".join(x for x in (
             word.get("notice"), "趋势未取到：本轮已跳过（源不可用）") if x)
         word["evidence"][STEP] = False
-        if has_chart:
-        log.info("TREND node_success term=%r from_cache=%s points=%d",
-                 word.get("term"), result.get("fromCache"), len(valid_points))
-    return {"word": word}
+        return {"word": word}
 
     log.info("TREND node_started term=%r", word.get("term"))
     res = tool_service.execute_for_step(STEP, term=word["term"])
@@ -70,4 +67,7 @@ def gather_trend(state: HotwordLoopState) -> dict[str, Any]:
                     len(valid_points), type(summary).__name__, summary)
         word["notice"] = "；".join(x for x in (
             word.get("notice"), f"趋势未取到：{detail}") if x)
+    if has_chart:
+        log.info("TREND node_success term=%r from_cache=%s points=%d",
+                 word.get("term"), result.get("fromCache"), len(valid_points))
     return {"word": word}
