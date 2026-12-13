@@ -16,7 +16,7 @@ from src.app.tools.adapters.cloudflare import radar_database
 HINT_NAMES = {item.value for item in HintName}
 DAY_MS = 86400000
 SERP_TTL_MS = 7 * DAY_MS
-TREND_TTL_MS = 3 * DAY_MS
+TREND_TTL_MS = 7 * DAY_MS
 
 
 def term_key(value: Any) -> str:
