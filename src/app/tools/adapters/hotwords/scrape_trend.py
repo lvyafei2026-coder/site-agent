@@ -133,9 +133,9 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
     )
     headers = dict(BASE_HEADERS)
 
-    for i in range(3):
+    for i in range(1):
         if i:
-            time.sleep(2.0 if i == 1 else 5.0)
+            time.sleep(0)
         try:
             resp = sess.get(
                 "https://trends.google.com/trends/api/explore?hl=en-US&tz=0&req=" + up.quote(req_json),
@@ -147,8 +147,8 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
         attempts.append({"step": "explore", "status": resp.status_code,
                          "note": "" if resp.ok else "HTTP " + str(resp.status_code)})
         if resp.status_code == 429:
-            last_note = "Google Trends 限流（429），过几分钟再试"
-            continue
+            last_note = "Google Trends 限流（429），触发全局冷却"
+            break
         if not resp.ok:
             last_note = "explore HTTP " + str(resp.status_code)
             continue
@@ -180,7 +180,7 @@ def fetch_interest(term: str, geo: str = "") -> dict[str, Any]:
     # 但上层对趋势的处理是「本批禁用趋势、继续分析」，不像 SERP 那样直接中止整批。
     responded = sum(1 for a in attempts if a.get("step") != "cookie" and a.get("status"))
     if responded == 0:
-        note = "连不上 Google Trends（3 发全部连接失败）" + (f"：{last_note}" if last_note else "")
+        note = "连不上 Google Trends（请求失败）" + (f"：{last_note}" if last_note else "")
     else:
-        note = f"Google Trends 连续 3 发失败（最后一次：{last_note}）"
+        note = f"Google Trends 请求失败（最后一次：{last_note}）"
     raise SourceUnavailable("google-trends", note + "，过几分钟再试", attempts)
