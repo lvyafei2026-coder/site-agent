@@ -17,8 +17,49 @@ from . import d1, scrape_serp, scrape_trend
 log = logging.getLogger(__name__)
 
 SERP_GAP_SEC = 1.5
-_serp_lock = threading.Lock()
-_last_serp_at = 0.0
+TREND_GAP_SEC = 15
+TREND_COOLDOWN_SEC = 30 * 60
+TREND_WAIT_LIMIT_SEC = 30
+
+
+def _acquire_trend_slot() -> None:
+    """D1 原子节流：跨 Agent 实例共享 15 秒间隔；冷却期间不发请求。"""
+    deadline = time.monotonic() + TREND_WAIT_LIMIT_SEC
+    while True:
+        now = int(time.time() * 1000)
+        rows = d1.radar_database.query("""
+            INSERT INTO radar_source_control (source, next_allowed_at, cooldown_until)
+            VALUES ('google-trends', ?, 0)
+            ON CONFLICT(source) DO UPDATE SET
+              next_allowed_at = excluded.next_allowed_at,
+              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE radar_source_control.cooldown_until <= ?
+              AND radar_source_control.next_allowed_at <= ?
+            RETURNING source
+        """, [now + TREND_GAP_SEC * 1000, now, now])
+        if rows:
+            return
+        state = d1.radar_database.query(
+            "SELECT cooldown_until, next_allowed_at FROM radar_source_control WHERE source = 'google-trends'"
+        )
+        if state and int(state[0].get("cooldown_until") or 0) > now:
+            remain = (int(state[0]["cooldown_until"]) - now) // 1000
+            raise SourceUnavailable("google-trends", f"全局冷却中，约 {remain} 秒后恢复")
+        if time.monotonic() >= deadline:
+            raise SourceUnavailable("google-trends", "请求队列繁忙，稍后重试")
+        time.sleep(1)
+
+
+def _cooldown_trend() -> None:
+    until = int(time.time() * 1000) + TREND_COOLDOWN_SEC * 1000
+    d1.radar_database.query("""
+        INSERT INTO radar_source_control (source, next_allowed_at, cooldown_until, last_status)
+        VALUES ('google-trends', 0, ?, 429)
+        ON CONFLICT(source) DO UPDATE SET
+          cooldown_until = MAX(radar_source_control.cooldown_until, excluded.cooldown_until),
+          last_status = 429,
+          updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    """, [until])
 
 
 def _cache_fresh(payload: dict[str, Any] | None, ttl_ms: int) -> bool:
@@ -90,9 +131,12 @@ def trend(term: str) -> dict[str, Any]:
             "writes": [], "writeErrors": [],
         }
 
+    _acquire_trend_slot()
     try:
         result = scrape_trend.fetch_interest(term)
-    except SourceUnavailable:
+    except SourceUnavailable as exc:
+        if any(int(item.get("status") or 0) == 429 for item in exc.attempts):
+            _cooldown_trend()
         raise
     except Exception as exc:
         log.warning("TREND 失败 %s: %s", term, exc)
